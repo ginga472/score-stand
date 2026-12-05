@@ -30,6 +30,7 @@ button.primary{background:var(--accent);border-color:var(--accent);color:var(--a
 svg line{stroke:var(--ink);stroke-width:1.2}
 svg line.bl{stroke-width:1.6}
 svg line.end{stroke-width:4}
+svg line.stem{stroke-width:1.6} svg .ok line.stem{stroke:var(--ok)}
 svg .clef,svg .acc{fill:var(--ink);font-family:var(--music)}
 svg .hd{fill:var(--ink)} svg .hole{fill:var(--paper)}
 svg .curbar{fill:var(--accent-soft)}
