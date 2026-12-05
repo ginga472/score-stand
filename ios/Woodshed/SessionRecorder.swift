@@ -108,6 +108,17 @@ final class SessionRecorder {
     /// background app at any time), as long as it was saved within `within` seconds.
     /// Its timeline keeps following the wall clock, so the gap shows up as a pause.
     func resumeIfRecent(within: TimeInterval) -> Bool {
+        reopenNewest(within: within, stopped: false)
+    }
+
+    /// Carries on the session that was stopped with "Stop & save" less than `within` seconds ago,
+    /// so one practice day stays one session. The time between the stop and now becomes a pause.
+    /// A session that ended on its own (20 minutes of silence) is left finished.
+    func continueRecent(within: TimeInterval) -> Bool {
+        reopenNewest(within: within, stopped: true)
+    }
+
+    private func reopenNewest(within: TimeInterval, stopped: Bool) -> Bool {
         guard !isActive else { return false }
         let files = (try? FileManager.default.contentsOfDirectory(at: SessionRecorder.folder,
                                                                  includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
@@ -120,8 +131,30 @@ final class SessionRecorder {
         guard let (url, savedAt) = newest, Date().timeIntervalSince(savedAt) < within,
               let data = try? Data(contentsOf: url),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              obj["complete"] as? Bool == false,
+              obj["complete"] as? Bool == !stopped,
               let startedMs = obj["startedEpochMs"] as? Int else { return false }
+        var saved = obj["markers"] as? [[String: Any]] ?? []
+        if stopped {
+            // Only a plain "Stop & save": the last marker is the stop, not an automatic one.
+            guard let last = saved.last, last["k"] as? String == "stop",
+                  !saved.contains(where: { $0["k"] as? String == "auto_stop_silence" }) else { return false }
+            saved.removeLast()
+            let stopMs = last["ms"] as? Int ?? (obj["durationMs"] as? Int ?? 0)
+            // The stop also closed any Chord Sprint round that was going.
+            var roundOpen = false, pausedAlready = false
+            for m in saved {
+                switch m["k"] as? String {
+                case "round_start": roundOpen = true
+                case "round_end": roundOpen = false
+                case "pause": pausedAlready = true
+                case "resume": pausedAlready = false
+                default: break
+                }
+            }
+            if roundOpen { saved.append(["k": "round_end", "ms": stopMs]) }
+            // Stopped while paused: that pause simply goes on until now.
+            if !pausedAlready { saved.append(["k": "pause", "ms": stopMs, "why": "stop"]) }
+        }
         let start = Date(timeIntervalSince1970: Double(startedMs) / 1000)
         let elapsedNs = UInt64(max(0, Date().timeIntervalSince(start)) * 1_000_000_000)
         let nowNs = SessionRecorder.nanoseconds(mach_absolute_time())
@@ -130,7 +163,7 @@ final class SessionRecorder {
         startDate = start
         startNs = nowNs - elapsedNs
         events = obj["events"] as? [[Int]] ?? []
-        markers = obj["markers"] as? [[String: Any]] ?? []
+        markers = saved
         devices = obj["devices"] as? [String] ?? []
         isActive = true
         // Pauses carry over: a session that was paused when the app closed is still paused.
@@ -147,8 +180,13 @@ final class SessionRecorder {
         }
         isPaused = pausedSince != nil
         lastActivity = Date()
-        addMarker(["k": "resumed"])
-        save(final: false)
+        if stopped {
+            addMarker(["k": "continued"])
+            resume()  // adds the resume marker and saves
+        } else {
+            addMarker(["k": "resumed"])
+            save(final: false)
+        }
         return true
     }
 

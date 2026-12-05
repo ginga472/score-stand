@@ -246,9 +246,16 @@ const SESSION_NAME = /^session-\d{4}-\d{2}-\d{2}-\d{6}\.json$/;
 async function syncSessions(uid) {
   if (!native.inApp) return;
   const list = native.recording().sessions;
-  const done = new Set((await db.getMeta('uploadedSessions')) || []);
+  // name → durationMs as uploaded. A session carried on after "Stop & save" comes back longer,
+  // so it uploads again. (Older builds kept only names; those count as uploaded at today's length.)
+  let lengths = await db.getMeta('uploadedSessionLengths');
+  if (!lengths) {
+    const legacy = new Set((await db.getMeta('uploadedSessions')) || []);
+    lengths = Object.fromEntries(list.filter((x) => x.complete && legacy.has(x.name)).map((x) => [x.name, x.durationMs]));
+    if (list.length) await db.setMeta('uploadedSessionLengths', lengths);
+  }
   for (const x of list) {
-    if (!x.complete || done.has(x.name) || !SESSION_NAME.test(x.name)) continue;
+    if (!x.complete || lengths[x.name] === x.durationMs || !SESSION_NAME.test(x.name)) continue;
     const text = await native.readSession(x.name);
     if (!text) continue;
     await api(`/storage/v1/object/sessions/${uid}/${x.name}`, {
@@ -262,8 +269,8 @@ async function syncSessions(uid) {
         note_count: x.notes, pieces: x.pieces || [], sprint_rounds: x.sprintRounds || 0,
       },
     });
-    done.add(x.name);
-    await db.setMeta('uploadedSessions', [...done]);
+    lengths[x.name] = x.durationMs;
+    await db.setMeta('uploadedSessionLengths', lengths);
   }
   let since = (await db.getMeta('reviewCursor')) || '1970-01-01T00:00:00Z';
   const rows = await api(`/rest/v1/practice_sessions?select=name,review,review_at&review_at=gt.${encodeURIComponent(since)}&order=review_at.asc`);
