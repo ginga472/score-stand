@@ -253,6 +253,12 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
             sendSession(event: nil)
         case "share":
             if let name = body["name"] as? String, let url = recorder.url(for: name) { share(url) }
+        case "merge":
+            // Join one day's recordings into its first one (the Sessions screen offers this).
+            let names = (body["names"] as? [Any] ?? []).compactMap { $0 as? String }
+            let merged = recorder.merge(names)
+            music.evaluateJavaScript("window.sessionsMerged && window.sessionsMerged(\(Self.json(merged.map { $0 as Any } ?? NSNull())));", completionHandler: nil)
+            sendSession(event: nil)
         case "notes":
             guard let name = body["name"] as? String, let text = body["text"] as? String else { break }
             let ok = recorder.saveNotes(text, for: name)
