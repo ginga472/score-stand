@@ -13,7 +13,7 @@ const ROMAN=["I","II","III","IV","V","VI","VII"],INV_NAME=["root position","1st 
 const CLEF={treble:{bottom:30,lo:28,hi:40,mid:34},bass:{bottom:18,lo:16,hi:28,mid:22}};
 
 // ---------- settings + stats (saved through the iPad app, or localStorage in a browser) ----------
-const DEF={mode:"random",keys:["C"],degs:[0,1,2,3,4,5],inv:true,clef:"both",exact:true,dur:60,stats:{},best:{},history:[]};
+const DEF={mode:"random",per:4,keys:["C"],degs:[0,1,2,3,4,5],inv:true,clef:"both",exact:true,dur:60,stats:{},best:{},history:[]};
 function load(){let o=null;
   try{if(typeof window.__nativeStore==="string"&&window.__nativeStore)o=JSON.parse(window.__nativeStore)}catch(e){}
   if(!o)try{o=JSON.parse(localStorage.getItem("chordSprint")||"null")}catch(e){}
@@ -53,9 +53,18 @@ function weight(c){const st=S.stats[statKey(c)];if(!st)return 2;
 const G={lines:[],cur:0,held:new Set(),stale:new Set(),pausing:false,paused:false,pausedAt:0,phase:"ready",start:0,end:0,score:0,clean:0,chordAt:0,log:[],last:null,raf:0};
 function pickKey(){const ks=KEYS.filter(k=>S.keys.includes(k.name));return ks[Math.floor(Math.random()*ks.length)]||KEYS[0]}
 // Progression mode: each line is one common progression, voiced the way hands move (nearest inversion).
+// Longer lines use longer progressions, or two four-chord ones back to back in the same key.
 const PROGS=[["I–V–vi–IV",[0,4,5,3]],["I–IV–V–I",[0,3,4,0]],["vi–IV–I–V",[5,3,0,4]],["I–vi–IV–V",[0,5,3,4]],["ii–V–I–vi",[1,4,0,5]],["I–IV–vi–V",[0,3,5,4]]];
+const PROGS6=[["I–V–vi–iii–IV–V",[0,4,5,2,3,4]],["I–vi–IV–ii–V–I",[0,5,3,1,4,0]],["ii–V–I–vi–ii–V",[1,4,0,5,1,4]],["I–IV–V–vi–IV–V",[0,3,4,5,3,4]],["vi–IV–I–V–IV–I",[5,3,0,4,3,0]]];
+const PROGS8=[["Pachelbel: I–V–vi–iii–IV–I–IV–V",[0,4,5,2,3,0,3,4]],["Circle of fifths: I–IV–vii°–iii–vi–ii–V–I",[0,3,6,2,5,1,4,0]],["I–vi–ii–V–I–vi–IV–V",[0,5,1,4,0,5,3,4]]];
+const pickOf=a=>a[Math.floor(Math.random()*a.length)];
+function pickProgression(n){
+  if(n===6)return pickOf(PROGS6);
+  if(n===8&&Math.random()<.4)return pickOf(PROGS8);
+  if(n===8){const a=pickOf(PROGS),b=pickOf(PROGS);return a===b?[a[0]+" ×2",a[1].concat(a[1])]:[a[0]+", then "+b[0],a[1].concat(b[1])]}
+  return pickOf(PROGS)}
 function progressionLine(key){
-  const [label,degs]=PROGS[Math.floor(Math.random()*PROGS.length)];
+  const [label,degs]=pickProgression(S.per);
   const clef=S.clef==="both"?(Math.random()<.6?"bass":"treble"):S.clef,invs=S.inv?[0,1,2]:[0];
   const chords=[];
   degs.forEach((deg,i)=>{
@@ -65,7 +74,7 @@ function progressionLine(key){
     else{const prev=chords[i-1].midis,cost=c=>c.midis.reduce((t,m,j)=>t+Math.abs(m-prev[j]),0);
       pick=cands.slice().sort((a,b)=>cost(a)-cost(b))[0]}
     chords.push(Object.assign({},pick,{notes:pick.notes.map(n=>({...n}))}))});
-  G.last=chords[3];
+  G.last=chords[chords.length-1];
   return{key,chords,label}}
 function newLine(){
   if(S.mode==="prog")return progressionLine(pickKey());
@@ -74,14 +83,14 @@ function newLine(){
   const pool=[];
   S.degs.forEach(deg=>invs.forEach(inv=>clefs.forEach(clef=>{const c=triad(key,deg,inv,clef);
     pool.push({c,w:weight(c)*(S.clef==="both"&&clef==="bass"?1.5:1)})})));
-  for(let i=0;i<4;i++){
+  for(let i=0;i<S.per;i++){
     const prev=chords[i-1]||G.last;
     const opts=pool.filter(p=>!prev||statKey(p.c)!==statKey(prev)||pool.length<2);
     let r=Math.random()*opts.reduce((s,p)=>s+p.w,0),pick=opts[0];
     for(const p of opts){r-=p.w;if(r<=0){pick=p;break}}
     chords.push(Object.assign({},pick.c,{notes:pick.c.notes.map(n=>({...n}))}));
   }
-  G.last=chords[3];
+  G.last=chords[chords.length-1];
   return{key,chords}}
 function reset(){
   G.rid=(G.rid||0)+1;G.pausing=false;G.paused=false;G.stale.clear();
@@ -117,7 +126,7 @@ function evaluate(){
   if(G.phase==="ready"){beginRound();complete(false,true)}else complete(false)}
 function beginRound(){
   G.phase="play";G.start=performance.now();G.end=S.dur?G.start+S.dur*1000:0;G.chordAt=G.start;tick();
-  nat("marker",{k:"round_start",keys:S.keys,degs:S.degs,inv:S.inv,clef:S.clef,exact:S.exact,dur:S.dur})}
+  nat("marker",{k:"round_start",mode:S.mode,per:S.per,keys:S.keys,degs:S.degs,inv:S.inv,clef:S.clef,exact:S.exact,dur:S.dur})}
 function complete(skipped,untimed){
   const c=curChord(),now=performance.now(),t=Math.min(15,(now-G.chordAt)/1000);
   nat("marker",{k:"chord",name:c.name,roman:c.roman,key:(c.key||G.lines[0].key).name,inv:c.inv,clef:c.clef,midis:c.midis,sec:+((now-G.chordAt)/1000).toFixed(2),missed:c.missed||skipped,skipped});
@@ -127,7 +136,7 @@ function complete(skipped,untimed){
   if(!untimed){const k=statKey(c),st=S.stats[k]||{n:0,miss:0,t};
     st.n++;st.miss+=c.missed?1:0;st.t=st.n===1?t:.7*st.t+.3*t;S.stats[k]=st}
   G.chordAt=now;G.cur++;G.stale=new Set(G.held);
-  if(G.cur<4){curChord().state="cur";render();return}
+  if(G.cur<G.lines[0].chords.length){curChord().state="cur";render();return}
   // Hold the finished line on screen for a moment so the last chord's result is visible.
   G.pausing=true;render();
   const rid=G.rid;
@@ -155,10 +164,10 @@ function finish(early){
   $("r-score").textContent=G.score;
   $("r-avg").textContent=G.score?(elapsed/G.score).toFixed(1):"–";
   $("r-acc").textContent=G.score?Math.round(100*G.clean/G.score)+"%":"–";
-  const bk=[S.mode,S.keys.slice().sort().join(""),S.mode==="prog"?"":S.degs.join(""),S.inv,S.clef,S.exact,S.dur].join("|");
+  const bk=[S.mode,S.keys.slice().sort().join(""),S.mode==="prog"?"":S.degs.join(""),S.inv,S.clef,S.exact,S.dur].join("|")+(S.per!==4?"|"+S.per:"");
   const prev=S.best[bk];
   if(G.score&&counts)S.history.push({t:Date.now(),n:G.score,spc:+(elapsed/G.score).toFixed(2),acc:+(G.clean/G.score).toFixed(2),
-    dur:S.dur,mode:S.mode,keys:S.keys.slice(),clef:S.clef,inv:S.inv,exact:S.exact});
+    dur:S.dur,per:S.per,mode:S.mode,keys:S.keys.slice(),clef:S.clef,inv:S.inv,exact:S.exact});
   if(S.history.length>3000)S.history=S.history.slice(-3000);
   if(counts){if(!prev||G.score>prev)S.best[bk]=G.score;
     $("r-best").textContent=!prev?"First round with these settings.":G.score>prev?"New best! Previous best was "+prev+".":"Best with these settings: "+prev+"."}
@@ -171,7 +180,8 @@ function finish(early){
   $("results").hidden=false}
 
 // ---------- drawing ----------
-const W=1000,X0=150,BW=(W-10-X0)/4,TT=70,BT=TT+48+90,H=BT+48+80,SP=6;
+// Bars shrink to fit 4, 6 or 8 chords on a line; the staff keeps its size.
+const W=1000,X0=150,TT=70,BT=TT+48+90,H=BT+48+80,SP=6;
 const yT=d=>TT+48-(d-30)*SP,yB=d=>BT+48-(d-18)*SP;
 const yOf=(clef,d)=>clef==="treble"?yT(d):yB(d);
 function ledgers(clef,d,x,cls){const b=CLEF[clef].bottom;let s="";
@@ -183,13 +193,13 @@ function keySig(key,y0fn,shift,x){let s="";const n=Math.abs(key.sig),pos=key.sig
   for(let i=0;i<n;i++){const y=y0fn(pos[i]-shift);s+='<text class="acc" x="'+(x+i*14)+'" y="'+(y+(key.sig>0?7:4))+'" font-size="26" text-anchor="middle">'+(key.sig>0?"♯":"♭")+'</text>'}return s}
 function staffLines(x1,x2){let s="";for(let i=0;i<5;i++){s+='<line x1="'+x1+'" x2="'+x2+'" y1="'+(TT+i*12)+'" y2="'+(TT+i*12)+'"/>';s+='<line x1="'+x1+'" x2="'+x2+'" y1="'+(BT+i*12)+'" y2="'+(BT+i*12)+'"/>'}return s}
 function systemSVG(line,isCur){
-  const c0=isCur?G.cur:-1;let s='<svg viewBox="0 0 '+W+' '+H+'" class="'+(isCur?"":"next")+'" role="img" aria-label="Line of chords in '+line.key.name+' major">';
+  const N=line.chords.length,BW=(W-10-X0)/N,c0=isCur?G.cur:-1;let s='<svg viewBox="0 0 '+W+' '+H+'" class="'+(isCur?"":"next")+'" role="img" aria-label="Line of chords in '+line.key.name+' major">';
   line.chords.forEach((c,i)=>{if(i===c0)s+='<rect class="'+(c.missed?"badbar":"curbar")+'" x="'+(X0+i*BW+2)+'" y="'+(TT-40)+'" width="'+(BW-4)+'" height="'+(BT+48+40-TT+40)+'" rx="10"/>'});
   s+=staffLines(20,W-10);
   s+='<line class="bl" x1="20" x2="20" y1="'+TT+'" y2="'+(BT+48)+'"/>';
   s+='<text class="clef" x="26" y="'+(TT+53)+'" font-size="70">𝄞</text><text class="clef" x="28" y="'+(BT+37)+'" font-size="46">𝄢</text>';
   s+=keySig(line.key,yT,0,94)+keySig(line.key,yB,14,94);
-  for(let i=1;i<=4;i++){const x=X0+i*BW;s+='<line class="'+(i===4?"bl":"bl")+'" x1="'+x+'" x2="'+x+'" y1="'+TT+'" y2="'+(BT+48)+'"/>'}
+  for(let i=1;i<=N;i++){const x=X0+i*BW;s+='<line class="bl" x1="'+x+'" x2="'+x+'" y1="'+TT+'" y2="'+(BT+48)+'"/>'}
   line.chords.forEach((c,i)=>{
     const x=X0+i*BW+BW/2,cls=c.state==="ok"?"ok":(i===c0?"":"");
     s+='<g class="'+cls+'">';
@@ -202,7 +212,7 @@ function systemSVG(line,isCur){
       const tgt=S.exact?new Set(c.midis):null,pcs=new Set(c.midis.map(m=>m%12));
       lv.filter(m=>S.exact?!tgt.has(m):!pcs.has(m%12)).forEach(m=>{
         const sp=spell(m,line.key),C=CLEF[c.clef];
-        const clef=(sp.d>=C.lo-5&&sp.d<=C.hi+5)?c.clef:(m>=60?"treble":"bass"),wx=x+36,y=yOf(clef,sp.d);
+        const clef=(sp.d>=C.lo-5&&sp.d<=C.hi+5)?c.clef:(m>=60?"treble":"bass"),wx=x+Math.min(36,BW*.34),y=yOf(clef,sp.d);
         s+='<g class="wrong">'+ledgers(clef,sp.d,wx,"")+head(wx,y)+(sp.a!==keyAcc(line.key,((sp.d%7)+7)%7)?'<text class="acc" x="'+(wx+20)+'" y="'+(y+(sp.a<0?4:7))+'" font-size="24" text-anchor="middle">'+ACC[sp.a]+'</text>':'')+'</g>'})}
   });
   return s+'</svg>'}
@@ -254,11 +264,12 @@ function drawSettings(){
   chips("o-clef",[["bass","Bass"],["both","Both"],["treble","Treble"]],v=>S.clef===v,v=>S.clef=v);
   chips("o-exact",[["1","Exact octave"],["0","Any octave"]],v=>S.exact===(v==="1"),v=>S.exact=v==="1");
   chips("o-dur",[["60","1 minute"],["120","2 minutes"],["0","Practice (no clock)"]],v=>S.dur===+v,v=>S.dur=+v);
+  chips("o-per",[["4","4"],["6","6"],["8","8"]],v=>S.per===+v,v=>S.per=+v);
   chips("o-mode",[["random","Random chords"],["prog","Progressions"]],v=>S.mode===v,v=>S.mode=v);
   $("o-degs").closest(".row").hidden=S.mode==="prog"}
 $("finish").onclick=()=>finish(true);
 let before="";
-const settingsKey=()=>JSON.stringify([S.keys,S.degs.slice().sort(),S.inv,S.clef,S.exact,S.dur,S.mode]);
+const settingsKey=()=>JSON.stringify([S.keys,S.degs.slice().sort(),S.inv,S.clef,S.exact,S.dur,S.mode,S.per]);
 $("gear").onclick=()=>{pause();before=settingsKey();drawSettings();$("settings").hidden=false};
 // Changed settings start a fresh line; unchanged ones go back to the paused round.
 $("o-done").onclick=()=>{$("settings").hidden=true;S.degs.sort();save();if(settingsKey()!==before||G.phase!=="play")reset();else render()};
@@ -281,7 +292,7 @@ function drawHistory(){
   if(ds.length>1)svg+='<text class="ax" x="'+x(ds.length-1)+'" y="'+(h-10)+'" text-anchor="end">'+fmt(ds[ds.length-1].date)+'</text>';
   svg+='<polyline points="'+ys.map((v,i)=>x(i)+","+y(v)).join(" ")+'"/>'+ys.map((v,i)=>'<circle cx="'+x(i)+'" cy="'+y(v)+'" r="4"/>').join("")+'</svg>';
   const rows=H.slice(-25).reverse().map(r=>{const d=new Date(r.t);
-    return '<tr><td>'+fmt(d)+' '+d.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"})+'</td><td>'+r.n+'</td><td>'+r.spc.toFixed(1)+'s</td><td>'+Math.round(r.acc*100)+'%</td><td>'+(r.mode==="prog"?"progressions · ":"")+r.keys.join(" ")+' · '+r.clef+(r.inv?"":" · root only")+(r.exact?"":" · any 8ve")+' · '+(r.dur?r.dur/60+" min":"untimed")+'</td></tr>'}).join("");
+    return '<tr><td>'+fmt(d)+' '+d.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"})+'</td><td>'+r.n+'</td><td>'+r.spc.toFixed(1)+'s</td><td>'+Math.round(r.acc*100)+'%</td><td>'+(r.mode==="prog"?"progressions · ":"")+r.keys.join(" ")+' · '+r.clef+(r.inv?"":" · root only")+(r.exact?"":" · any 8ve")+(r.per&&r.per!==4?" · "+r.per+" per line":"")+' · '+(r.dur?r.dur/60+" min":"untimed")+'</td></tr>'}).join("");
   $("h-body").innerHTML='<div class="row"><span class="lbl">Seconds per chord, by day (lower is better)</span>'+svg+'</div>'+
     '<p class="hint">'+H.length+' rounds · '+H.reduce((s,r)=>s+r.n,0)+' chords played over '+days.size+' day'+(days.size>1?"s":"")+'</p>'+
     '<table><thead><tr><th>When</th><th>Chords</th><th>Each</th><th>First try</th><th>Settings</th></tr></thead><tbody>'+rows+'</tbody></table>'}
