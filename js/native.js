@@ -26,6 +26,7 @@ export const startRecording = () => post('session', { cmd: 'start' });
 export const stopRecording = () => post('session', { cmd: 'stop' });
 export const shareSession = (name) => post('session', { cmd: 'share', name });
 export const deleteSession = (name) => post('session', { cmd: 'delete', name });
+export const mergeSessions = (names) => post('session', { cmd: 'merge', names });
 export const saveNotes = (name, text) => post('session', { cmd: 'notes', name, text });
 // A saved session's file contents (null if it's gone), for uploading.
 const reads = new Map();

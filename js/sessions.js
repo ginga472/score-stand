@@ -135,6 +135,7 @@ export function renderSessions(root, go) {
   const summary = el('div', { class: 'week' });
   const list = el('ul', { class: 'session-list' });
   let delArm = null;
+  let mergeArm = null;
   let tick;
   const opened = new Set();
 
@@ -145,6 +146,7 @@ export function renderSessions(root, go) {
     opened.add(n.session);
     native.saveNotes(n.session, JSON.stringify(n));
   };
+  window.sessionsMerged = (name) => toast(name ? "Merged into one session. The day's notes came along." : "Couldn't merge those sessions.");
   window.notesSaved = (ok) => toast(ok ? 'Notes added to the session.' : "Couldn't save those notes.");
 
   function draw() {
@@ -163,7 +165,12 @@ export function renderSessions(root, go) {
       upd();
       tick = setInterval(upd, 1000);
     }
-    fill(list, live, st.sessions.map((x) => {
+    // A day split into several recordings (Stop & save between plan blocks) can be joined back
+    // into one. Offered once per day, on that day's newest recording.
+    const day = (x) => new Date(x.started).toDateString();
+    const sameDay = (x) => st.sessions.filter((y) => y.complete && day(y) === day(x));
+    const offerMerge = (x, i) => x.complete && (i === 0 || day(st.sessions[i - 1]) !== day(x) || !st.sessions[i - 1].complete) && sameDay(x).length > 1;
+    fill(list, live, st.sessions.map((x, i) => {
       const what = [...(x.pieces || [])];
       if (x.sprintRounds) what.push(`Chord Sprint × ${x.sprintRounds}`);
       const toggle = () => { if (opened.has(x.name)) opened.delete(x.name); else opened.add(x.name); draw(); };
@@ -178,7 +185,10 @@ export function renderSessions(root, go) {
           el('button', { onclick: () => native.shareSession(x.name) }, 'Share'),
           el('button', { class: 'ghost' + (delArm === x.name ? ' warn' : ''), onclick: () => {
             if (delArm === x.name) { delArm = null; native.deleteSession(x.name); } else { delArm = x.name; draw(); }
-          } }, delArm === x.name ? 'Tap to confirm' : 'Delete')),
+          } }, delArm === x.name ? 'Tap to confirm' : 'Delete'),
+          offerMerge(x, i) ? el('button', { class: 'ghost' + (mergeArm === x.name ? ' warn' : ''), onclick: () => {
+            if (mergeArm === x.name) { mergeArm = null; native.mergeSessions(sameDay(x).map((y) => y.name)); } else { mergeArm = x.name; delArm = null; draw(); }
+          } }, mergeArm === x.name ? `Tap to merge ${sameDay(x).length} into one` : `Merge this day's ${sameDay(x).length} recordings`) : null),
         review(x, opened.has(x.name), toggle));
     }));
     empty.hidden = !!(st.sessions.length || st.recording);
@@ -203,5 +213,5 @@ export function renderSessions(root, go) {
 
   const off = native.onRecording(draw);
   draw();
-  root._cleanup = () => { clearInterval(tick); off(); app.off(); window.pastedText = null; window.notesSaved = null; };
+  root._cleanup = () => { clearInterval(tick); off(); app.off(); window.pastedText = null; window.notesSaved = null; window.sessionsMerged = null; };
 }

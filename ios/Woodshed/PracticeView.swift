@@ -253,6 +253,12 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
             sendSession(event: nil)
         case "share":
             if let name = body["name"] as? String, let url = recorder.url(for: name) { share(url) }
+        case "merge":
+            // Join one day's recordings into its first one (the Sessions screen offers this).
+            let names = (body["names"] as? [Any] ?? []).compactMap { $0 as? String }
+            let merged = recorder.merge(names)
+            music.evaluateJavaScript("window.sessionsMerged && window.sessionsMerged(\(Self.json(merged.map { $0 as Any } ?? NSNull())));", completionHandler: nil)
+            sendSession(event: nil)
         case "notes":
             guard let name = body["name"] as? String, let text = body["text"] as? String else { break }
             let ok = recorder.saveNotes(text, for: name)
@@ -391,9 +397,18 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
             present(alert, animated: true)
             return
         }
-        let alert = UIAlertController(title: "Pause or stop?",
-                                      message: "Pause if something comes up: the session waits for you (up to an hour). Stop saves it under Sessions.",
-                                      preferredStyle: .alert)
+        // During a plan block, finishing the block is the usual reason to tap: it keeps recording,
+        // so the next block lands in the same session.
+        let message = plan != nil
+            ? "Done with this block keeps recording for the next one. Pause if something comes up. Stop saves the session under Sessions."
+            : "Pause if something comes up: the session waits for you (up to an hour). Stop saves it under Sessions."
+        let alert = UIAlertController(title: plan != nil ? "Done, pause or stop?" : "Pause or stop?",
+                                      message: message, preferredStyle: .alert)
+        if plan != nil {
+            alert.addAction(UIAlertAction(title: "Done with this block", style: .default) { [weak self] _ in
+                self?.endPlan(reason: "done")
+            })
+        }
         alert.addAction(UIAlertAction(title: "Pause", style: .default) { [weak self] _ in self?.pauseRecording() })
         alert.addAction(UIAlertAction(title: "Stop & save", style: .default) { [weak self] _ in
             self?.recorder.stop()
@@ -411,6 +426,13 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
         if metronome.isOn { recorder.addMarker(metronomeMarker()) }
         if let plan { recorder.addMarker(["k": "plan_start", "id": plan.id, "label": plan.label, "min": plan.minutes, "continued": true]) }
         sendSession(event: "started")
+    }
+
+    /// After SessionRecorder.continueRecent: note what's on now, as a fresh start would.
+    private func continueRecording() {
+        recorder.addMarker(["k": "screen", "to": screen.rawValue])
+        if metronome.isOn { recorder.addMarker(metronomeMarker()) }
+        sendSession(event: "resumed")
     }
 
     private func handlePractice(_ body: [String: Any]) {
@@ -473,7 +495,11 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
                               goal: Self.text(body["goal"], 200), minutes: minutes,
                               started: Date(), ends: Date().addingTimeInterval(Double(minutes) * 60))
         // A plan block is practice worth reviewing: record it if nothing is recording yet.
-        if !recorder.isActive { startRecording() } else if recorder.isPaused { resumeRecording() }
+        // Stopped a few minutes ago (say, at the end of the last block)? Carry on that session
+        // instead of starting another, so one practice day stays one session.
+        if !recorder.isActive {
+            if recorder.continueRecent(within: Self.idleLimit) { continueRecording() } else { startRecording() }
+        } else if recorder.isPaused { resumeRecording() }
         plan = block
         var marker: [String: Any] = ["k": "plan_start", "id": block.id, "label": block.label, "min": minutes]
         if let bars = body["bars"] as? String { marker["bars"] = String(bars.prefix(40)) }

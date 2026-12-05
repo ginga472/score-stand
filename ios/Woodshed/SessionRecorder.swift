@@ -108,6 +108,17 @@ final class SessionRecorder {
     /// background app at any time), as long as it was saved within `within` seconds.
     /// Its timeline keeps following the wall clock, so the gap shows up as a pause.
     func resumeIfRecent(within: TimeInterval) -> Bool {
+        reopenNewest(within: within, stopped: false)
+    }
+
+    /// Carries on the session that was stopped with "Stop & save" less than `within` seconds ago,
+    /// so one practice day stays one session. The time between the stop and now becomes a pause.
+    /// A session that ended on its own (20 minutes of silence) is left finished.
+    func continueRecent(within: TimeInterval) -> Bool {
+        reopenNewest(within: within, stopped: true)
+    }
+
+    private func reopenNewest(within: TimeInterval, stopped: Bool) -> Bool {
         guard !isActive else { return false }
         let files = (try? FileManager.default.contentsOfDirectory(at: SessionRecorder.folder,
                                                                  includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
@@ -120,8 +131,15 @@ final class SessionRecorder {
         guard let (url, savedAt) = newest, Date().timeIntervalSince(savedAt) < within,
               let data = try? Data(contentsOf: url),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              obj["complete"] as? Bool == false,
+              obj["complete"] as? Bool == !stopped,
               let startedMs = obj["startedEpochMs"] as? Int else { return false }
+        var saved = obj["markers"] as? [[String: Any]] ?? []
+        if stopped {
+            // Only a plain "Stop & save": the last marker is the stop, not an automatic one.
+            guard let last = saved.last, last["k"] as? String == "stop",
+                  !saved.contains(where: { $0["k"] as? String == "auto_stop_silence" }) else { return false }
+            saved = SessionRecorder.stopAsPause(saved, durationMs: obj["durationMs"] as? Int ?? 0)
+        }
         let start = Date(timeIntervalSince1970: Double(startedMs) / 1000)
         let elapsedNs = UInt64(max(0, Date().timeIntervalSince(start)) * 1_000_000_000)
         let nowNs = SessionRecorder.nanoseconds(mach_absolute_time())
@@ -130,7 +148,7 @@ final class SessionRecorder {
         startDate = start
         startNs = nowNs - elapsedNs
         events = obj["events"] as? [[Int]] ?? []
-        markers = obj["markers"] as? [[String: Any]] ?? []
+        markers = saved
         devices = obj["devices"] as? [String] ?? []
         isActive = true
         // Pauses carry over: a session that was paused when the app closed is still paused.
@@ -147,9 +165,111 @@ final class SessionRecorder {
         }
         isPaused = pausedSince != nil
         lastActivity = Date()
-        addMarker(["k": "resumed"])
-        save(final: false)
+        if stopped {
+            addMarker(["k": "continued"])
+            resume()  // adds the resume marker and saves
+        } else {
+            addMarker(["k": "resumed"])
+            save(final: false)
+        }
         return true
+    }
+
+    /// Turns a session's closing "stop" marker into the start of a pause, so it can carry on:
+    /// any Chord Sprint round the stop closed gets its round_end, and a session stopped while
+    /// paused just stays paused. The caller adds the matching "resume".
+    static func stopAsPause(_ markers: [[String: Any]], durationMs: Int) -> [[String: Any]] {
+        var out = markers
+        var stopMs = durationMs
+        if let last = out.last, last["k"] as? String == "stop" {
+            stopMs = last["ms"] as? Int ?? durationMs
+            out.removeLast()
+        }
+        var roundOpen = false, pausedAlready = false
+        for m in out {
+            switch m["k"] as? String {
+            case "round_start": roundOpen = true
+            case "round_end": roundOpen = false
+            case "pause": pausedAlready = true
+            case "resume": pausedAlready = false
+            default: break
+            }
+        }
+        if roundOpen { out.append(["k": "round_end", "ms": stopMs]) }
+        if !pausedAlready { out.append(["k": "pause", "ms": stopMs, "why": "stop"]) }
+        return out
+    }
+
+    /// Joins saved sessions (say, one practice day split by Stop & save) into the earliest one.
+    /// The gaps between them become pauses. Notes: the newest notes that carry a plan (else the
+    /// newest notes) are kept, since a review of the whole day sits on its last part.
+    /// Returns the merged session's name, or nil if the sessions can't be merged.
+    func merge(_ names: [String]) -> String? {
+        let unique = Array(Set(names))
+        guard unique.count >= 2, unique.count <= 12, !(isActive && unique.contains(name)) else { return nil }
+        struct Part { let url: URL; let obj: [String: Any]; let started: Int; let duration: Int }
+        var parts: [Part] = []
+        for n in unique {
+            guard let url = url(for: n), let data = try? Data(contentsOf: url),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  obj["complete"] as? Bool == true,
+                  let started = obj["startedEpochMs"] as? Int else { return nil }
+            parts.append(Part(url: url, obj: obj, started: started, duration: obj["durationMs"] as? Int ?? 0))
+        }
+        parts.sort { $0.started < $1.started }
+        let base = parts[0]
+        var events: [[Int]] = []
+        var markers: [[String: Any]] = []
+        var devices: [String] = []
+        var end = 0
+        for (i, part) in parts.enumerated() {
+            // Where this part starts on the first part's clock; never before the previous one ended.
+            let offset = max(part.started - base.started, end)
+            if i > 0 {
+                markers = SessionRecorder.stopAsPause(markers, durationMs: end)
+                markers.append(["k": "resume", "ms": offset])
+                markers.append(["k": "merged", "ms": offset, "from": part.url.lastPathComponent])
+            }
+            for e in part.obj["events"] as? [[Int]] ?? [] where e.count == 4 {
+                events.append([e[0] + offset, e[1], e[2], e[3]])
+            }
+            for m in part.obj["markers"] as? [[String: Any]] ?? [] {
+                var shifted = m
+                shifted["ms"] = (m["ms"] as? Int ?? 0) + offset
+                markers.append(shifted)
+            }
+            for d in part.obj["devices"] as? [String] ?? [] where !devices.contains(d) { devices.append(d) }
+            end = offset + part.duration
+        }
+        // Pick the notes before anything is written or deleted.
+        let notes = parts.reversed().compactMap { part -> [String: Any]? in
+            guard let data = try? Data(contentsOf: SessionRecorder.notesURL(for: part.url)) else { return nil }
+            return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        }
+        var keep = notes.first { $0["plan"] is [String: Any] } ?? notes.first
+        var body = base.obj
+        body["durationMs"] = end
+        body["complete"] = true
+        body["devices"] = devices
+        body["events"] = events
+        body["markers"] = markers
+        guard JSONSerialization.isValidJSONObject(body),
+              let data = try? JSONSerialization.data(withJSONObject: body),
+              (try? data.write(to: base.url, options: .atomic)) != nil else { return nil }
+        let merged = base.url.lastPathComponent
+        if keep != nil {
+            keep!["session"] = merged
+            if let text = (try? JSONSerialization.data(withJSONObject: keep!)).flatMap({ String(data: $0, encoding: .utf8) }) {
+                _ = saveNotes(text, for: merged)
+            }
+        } else {
+            try? FileManager.default.removeItem(at: SessionRecorder.notesURL(for: base.url))
+        }
+        for part in parts.dropFirst() {
+            try? FileManager.default.removeItem(at: part.url)
+            try? FileManager.default.removeItem(at: SessionRecorder.notesURL(for: part.url))
+        }
+        return merged
     }
 
     func stop() {
