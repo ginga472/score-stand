@@ -84,12 +84,13 @@ export function parseBoxes(a) {
     && r.slice(1).every(frac) && r[3] > 0.01 && r[4] > 0.01).slice(0, 6).map((r) => r.map((v, i) => (i ? Math.round(v * 1e4) / 1e4 : v)));
 }
 
-// Up to 4 blocks. Only the label is required; minutes default to 10, bpm is optional.
+const MAX_BLOCKS = 8;
+// Up to 8 blocks (a full ~35-min session is often 5-6). Only the label is required; minutes default to 10, bpm is optional.
 function parsePlan(p) {
   if (!p || typeof p !== 'object' || !Array.isArray(p.blocks)) return null;
   const str = (x, max) => (typeof x === 'string' ? x.trim().slice(0, max) : '');
   const num = (x, lo, hi) => (Number.isFinite(x) && x >= lo && x <= hi ? Math.round(x) : null);
-  const blocks = p.blocks.filter((b) => b && str(b.label, 120)).slice(0, 4).map((b) => ({
+  const blocks = p.blocks.filter((b) => b && str(b.label, 120)).slice(0, MAX_BLOCKS).map((b) => ({
     label: str(b.label, 120),
     score: str(b.score, 120),
     page: num(b.page, 1, 999),

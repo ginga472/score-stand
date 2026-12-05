@@ -79,6 +79,9 @@ def boxes(a):
     return [[r[0]] + [round(v, 4) for v in r[1:]] for r in rows][:6]
 
 
+MAX_BLOCKS = 8  # same as js/sessions.js
+
+
 def plan(p):
     """Optional next-session plan, same limits as parsePlan in js/sessions.js."""
     if not isinstance(p, dict) or not isinstance(p.get("blocks"), list):
@@ -88,7 +91,9 @@ def plan(p):
     blocks = [{"label": s(b["label"], 120), "score": s(b.get("score"), 120), "page": num(b.get("page"), 1, 999),
                "bars": s(b.get("bars"), 40), "min": num(b.get("min"), 1, 30) or 10, "bpm": num(b.get("bpm"), 20, 240),
                "goal": s(b.get("goal"), 200), "boxes": boxes(b.get("boxes"))}
-              for b in p["blocks"] if isinstance(b, dict) and s(b.get("label"), 120)][:4]
+              for b in p["blocks"] if isinstance(b, dict) and s(b.get("label"), 120)]
+    if len(blocks) > MAX_BLOCKS:
+        sys.exit(f"plan has {len(blocks)} blocks; the app shows at most {MAX_BLOCKS}. Trim it rather than lose blocks silently.")
     return {"plan": {"note": s(p.get("note"), 200), "blocks": blocks}} if blocks else {}
 
 
