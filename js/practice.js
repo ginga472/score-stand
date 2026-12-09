@@ -101,12 +101,102 @@
     return b;
   }
 
+  // ---- the block / recording panel ----
+  // The app opens it when you tap the red recording pill or the amber plan pill, on whichever
+  // screen is showing. One place for everything you do at the end of a block: move on to the next
+  // one, take a breather, stretch the time, pause or stop. The app sends what it knows:
+  // info: {paused, activeMs, plan: {label, goal, min, leftMs, pos, of, next: {label, meta}|null}|null}
+  let panel = null;
+  const clock = (ms) => {
+    const s = Math.max(0, Math.round(ms / 1000));
+    return s >= 3600
+      ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+      : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+  function menu(info) {
+    if (panel) panel.close();
+    if (dlg) dlg.close();
+    info = info || {};
+    const act = (action) => () => { post({ cmd: 'menu', action }); panel && panel.close(); };
+    const opened = Date.now();
+    const p = info.plan;
+    const paused = !!info.paused;
+    const recClock = h('b', { class: 'bp-rec-clock' });
+    const left = h('span', { class: 'bp-left' });
+    const tick = () => {
+      const since = paused ? 0 : Date.now() - opened;
+      recClock.textContent = clock((info.activeMs || 0) + since);
+      if (p) {
+        const ms = (p.leftMs || 0) - since;
+        left.textContent = ms > 0 ? `${clock(ms)} left of ${p.min} min${paused ? ' · paused' : ''}` : `Your ${p.min} minutes are up`;
+        left.classList.toggle('over', ms <= 0);
+      }
+    };
+
+    const kids = [];
+    if (p) {
+      kids.push(
+        h('div', { class: 'bp-top' },
+          h('span', { class: 'bp-tag', text: p.pos && p.of ? `Block ${p.pos} of ${p.of}` : 'Plan block' }),
+          h('button', { class: 'bp-close', 'aria-label': 'Close', onclick: () => panel.close() }, '✕')),
+        h('h2', { class: 'bp-title', text: p.label }),
+        left,
+        p.goal ? h('p', { class: 'bp-goal', text: p.goal }) : null);
+      if (paused) {
+        kids.push(h('button', { class: 'bp-go', onclick: act('resume') }, h('span', { text: 'Resume' })));
+      } else if (p.next) {
+        kids.push(h('button', { class: 'bp-go', onclick: act('next') },
+          h('span', { class: 'bp-go-text' },
+            h('small', { text: 'Next block' }),
+            h('span', { text: p.next.label }),
+            p.next.meta ? h('em', { text: p.next.meta }) : null),
+          h('span', { class: 'bp-go-arrow', 'aria-hidden': 'true', text: '→' })));
+        kids.push(h('div', { class: 'bp-row' },
+          h('button', { class: 'bp-soft', onclick: act('done') }, 'Done, take a breather'),
+          h('button', { class: 'bp-soft', onclick: act('extend') }, '+5 min')));
+      } else {
+        kids.push(h('button', { class: 'bp-go', onclick: act('done') },
+          h('span', { class: 'bp-go-text' }, h('small', { text: 'Last block' }), h('span', { text: 'Done with the plan' })),
+          h('span', { class: 'bp-go-arrow', 'aria-hidden': 'true', text: '✓' })));
+        kids.push(h('div', { class: 'bp-row' }, h('button', { class: 'bp-soft', onclick: act('extend') }, '+5 min')));
+      }
+    } else {
+      kids.push(
+        h('div', { class: 'bp-top' },
+          h('span', { class: 'bp-tag rec', text: paused ? 'Paused' : 'Recording' }),
+          h('button', { class: 'bp-close', 'aria-label': 'Close', onclick: () => panel.close() }, '✕')),
+        h('h2', { class: 'bp-title', text: paused ? 'Recording is paused' : 'Pause or stop?' }),
+        h('p', { class: 'bp-goal', text: paused
+          ? 'Nothing you play is saved until you resume.'
+          : 'Pause if something comes up: the session waits for you, up to an hour. Stop saves it under Sessions.' }));
+      if (paused) kids.push(h('button', { class: 'bp-go', onclick: act('resume') }, h('span', { text: 'Resume' })));
+    }
+    // The recording itself, always at the bottom and always the same.
+    kids.push(h('div', { class: 'bp-rec' + (paused ? ' paused' : '') },
+      h('span', { class: 'bp-rec-dot', 'aria-hidden': 'true' }),
+      h('span', { class: 'bp-rec-text' }, paused ? 'Paused ' : 'Recording ', recClock),
+      paused ? null : h('button', { class: 'bp-chip', onclick: act('pause') }, 'Pause'),
+      h('button', { class: 'bp-chip stop', onclick: act('stop') }, 'Stop & save')));
+
+    panel = h('dialog', { class: 'bp-panel' }, kids);
+    tick();
+    const timer = setInterval(tick, 1000);
+    panel.addEventListener('click', (e) => { if (e.target === panel) panel.close(); });  // tap outside closes
+    panel.addEventListener('close', () => { clearInterval(timer); panel.remove(); panel = null; });
+    document.body.append(panel);
+    panel.showModal();
+    return true;
+  }
+
   window.WoodshedPractice = {
+    menu,
+    // Ends the running block and starts the one after it (the Music screen knows the plan).
+    nextPlan: () => post({ cmd: 'menu', action: 'next' }),
     get state() { return state; },
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     open,
     button,
-    // block: {id, label, goal, min, bpm?, bars?}
+    // block: {id, label, goal, min, bpm?, bars?, pos?, of?, next?: {label, meta}}
     startPlan: (block) => post(Object.assign({ cmd: 'plan_start' }, block)),
     endPlan: (reason) => post({ cmd: 'plan_end', reason }),
   };
