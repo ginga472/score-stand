@@ -132,6 +132,10 @@ function pause(){if(G.phase!=="play"||G.paused)return;G.paused=true;G.pausedAt=p
 function resume(){if(!G.paused)return;const d=performance.now()-G.pausedAt;G.paused=false;
   G.start+=d;G.chordAt+=d;if(G.end)G.end+=d;tick();render()}
 window.screenShown=function(shown){if(!shown)pause()};
+// A plan block can ask for its keys (e.g. ["G"]); a change starts a fresh line, like changing them in Settings.
+window.setKeys=function(ks){const want=KEYS.map(k=>k.name).filter(n=>Array.isArray(ks)&&ks.includes(n));
+  if(!want.length||JSON.stringify(want)===JSON.stringify(KEYS.map(k=>k.name).filter(n=>S.keys.includes(n))))return;
+  S.keys=want;save();if(!$("settings").hidden)drawSettings();reset()};
 function noteOff(m){G.held.delete(m);G.stale.delete(m);if(G.phase!=="over")render()}
 // Keys still held from the chord just finished don't count toward the next one until re-pressed.
 const live=()=>[...G.held].filter(m=>!G.stale.has(m));

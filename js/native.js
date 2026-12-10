@@ -6,7 +6,8 @@ function post(handler, body) {
   try { window.webkit.messageHandlers[handler].postMessage(body); } catch { /* not in the app */ }
 }
 
-export const openChordSprint = () => post('nav', { to: 'sprint' });
+// keys (optional, e.g. ['G']): a plan block's Chord Sprint keys, applied before the screen shows.
+export const openChordSprint = (keys) => post('nav', keys?.length ? { to: 'sprint', keys } : { to: 'sprint' });
 
 // Practice-session recording runs in the app (it hears the piano over USB).
 let state = { recording: false, paused: false, activeMs: 0, at: 0, startedMs: 0, sessions: [] };
