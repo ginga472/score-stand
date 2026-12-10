@@ -126,7 +126,7 @@ export function planCard(go) {
       const clock = el('span', { class: 'plan-clock' });
       const start = async () => {
         native.startPlan({ id, label: b.label, goal: b.goal, min: b.min, bpm: b.bpm, bars: b.bars });
-        if (/chord sprint/i.test(b.score)) { native.openChordSprint(); return; }
+        if (/chord sprint/i.test(b.score)) { native.openChordSprint(b.keys); return; }
         const score = await findScore(b.score);
         if (score) go(`#/score/${score.id}${b.page ? `/${b.page}` : ''}`);
         else if (b.score) toast(`Couldn't find "${b.score}" in your library. Open it yourself; the timer is running.`);
