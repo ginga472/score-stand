@@ -71,7 +71,7 @@ async function startBlock(plan, i, done, go) {
   const next = n >= 0 ? { label: plan.blocks[n].label, meta: blockMeta(plan.blocks[n]) } : null;
   native.startPlan({ id: blockId(plan, i), label: b.label, goal: b.goal, min: b.min, bpm: b.bpm, bars: b.bars,
     pos: i + 1, of: plan.blocks.length, next });
-  if (/chord sprint/i.test(b.score)) { native.openChordSprint(); return; }
+  if (/chord sprint/i.test(b.score)) { native.openChordSprint(b.keys); return; }
   const score = await findScore(b.score);
   native.openMusic();  // from Chord Sprint, come back to the music
   if (score) go(`#/score/${score.id}${b.page ? `/${b.page}` : ''}`);

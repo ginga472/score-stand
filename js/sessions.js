@@ -54,6 +54,7 @@ function timeline(x) {
 //             "boxes": [[1, 0.78, 0.43, 0.15, 0.10], [1, 0.07, 0.57, 0.51, 0.10]]}]}}
 //   ```
 // plan is optional: a suggestion for the next session, shown on the Music screen (js/plan.js).
+// A Chord Sprint block ({"score": "Chord Sprint", ...}) can add "keys": ["G"]; Start then switches Chord Sprint to those keys.
 // Copy the message (or just the block) and tap "Paste notes". Synced notes arrive the same way.
 export function parseNotes(text) {
   const fenced = /```\s*woodshed\s*\n([\s\S]*?)```/.exec(text);
@@ -85,6 +86,13 @@ export function parseBoxes(a) {
 }
 
 const MAX_BLOCKS = 8;
+// Chord Sprint keys a plan block can ask for (same names as the Keys chips; Bb/Eb also accepted).
+const SPRINT_KEYS = ['C', 'G', 'F', 'D', 'A', 'E', 'B♭', 'E♭'];
+function parseKeys(k) {
+  if (!Array.isArray(k)) return [];
+  const names = k.filter((x) => typeof x === 'string').map((x) => x.trim().replace(/^([A-G])b$/, '$1♭'));
+  return [...new Set(names.filter((x) => SPRINT_KEYS.includes(x)))];
+}
 // Up to 8 blocks (a full ~35-min session is often 5-6). Only the label is required; minutes default to 10, bpm is optional.
 function parsePlan(p) {
   if (!p || typeof p !== 'object' || !Array.isArray(p.blocks)) return null;
@@ -99,6 +107,7 @@ function parsePlan(p) {
     bpm: num(b.bpm, 20, 240),
     goal: str(b.goal, 200),
     boxes: parseBoxes(b.boxes),
+    keys: parseKeys(b.keys),
   }));
   return blocks.length ? { note: str(p.note, 200), blocks } : null;
 }

@@ -82,6 +82,17 @@ def boxes(a):
 MAX_BLOCKS = 8  # same as js/sessions.js
 
 
+SPRINT_KEYS = ["C", "G", "F", "D", "A", "E", "B♭", "E♭"]  # same as parseKeys in js/sessions.js
+
+
+def sprint_keys(k):
+    """Chord Sprint keys for a plan block, e.g. ["G"] (Bb/Eb accepted)."""
+    if not isinstance(k, list):
+        return []
+    names = [x.strip()[0] + "♭" if len(x.strip()) == 2 and x.strip()[1] == "b" else x.strip() for x in k if isinstance(x, str) and x.strip()]
+    return list(dict.fromkeys(n for n in names if n in SPRINT_KEYS))
+
+
 def plan(p):
     """Optional next-session plan, same limits as parsePlan in js/sessions.js."""
     if not isinstance(p, dict) or not isinstance(p.get("blocks"), list):
@@ -90,7 +101,7 @@ def plan(p):
     num = lambda x, lo, hi: round(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and lo <= x <= hi else None
     blocks = [{"label": s(b["label"], 120), "score": s(b.get("score"), 120), "page": num(b.get("page"), 1, 999),
                "bars": s(b.get("bars"), 40), "min": num(b.get("min"), 1, 30) or 10, "bpm": num(b.get("bpm"), 20, 240),
-               "goal": s(b.get("goal"), 200), "boxes": boxes(b.get("boxes"))}
+               "goal": s(b.get("goal"), 200), "boxes": boxes(b.get("boxes")), "keys": sprint_keys(b.get("keys"))}
               for b in p["blocks"] if isinstance(b, dict) and s(b.get("label"), 120)]
     if len(blocks) > MAX_BLOCKS:
         sys.exit(f"plan has {len(blocks)} blocks; the app shows at most {MAX_BLOCKS}. Trim it rather than lose blocks silently.")

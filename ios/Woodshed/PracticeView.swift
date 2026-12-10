@@ -11,7 +11,7 @@ struct PracticeView: UIViewControllerRepresentable {
 /// piano, and owns practice-session recording so it keeps running whichever screen is showing.
 ///
 /// Pages talk to the app through four message handlers:
-///   nav      {to: "music" | "sprint"}
+///   nav      {to: "music" | "sprint", route?: "#/...", keys?: ["G"] (Chord Sprint keys from a plan block)}
 ///   session  {cmd: "start" | "stop" | "marker" | "list" | "delete" | "share", ...}
 ///   practice {cmd: "metronome" | "plan_start" | "plan_end" | "state", ...}
 ///   store    Chord Sprint settings and stats (JSON string, kept in UserDefaults)
@@ -31,6 +31,8 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
     private var music: WKWebView!
     private var sprint: WKWebView!
     private var loaded: Set<ObjectIdentifier> = []
+    private static let sprintKeys: Set<String> = ["C", "G", "F", "D", "A", "E", "B♭", "E♭"]
+    private var pendingSprintKeys: [String]?
     private var screen: Screen = .music
     private let pill = UIButton(type: .system)
     private var pillTimer: Timer?
@@ -157,6 +159,13 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
         sendSession(event: "stopped")
     }
 
+    /// Hands a plan block's keys to Chord Sprint, or keeps them until its page has loaded.
+    private func applySprintKeys() {
+        guard let keys = pendingSprintKeys, loaded.contains(ObjectIdentifier(sprint)) else { return }
+        pendingSprintKeys = nil
+        sprint.evaluateJavaScript("window.setKeys && window.setKeys(\(Self.json(keys)));", completionHandler: nil)
+    }
+
     /// Chord Sprint pauses a round while it's off screen.
     private func tellSprintIfShown() {
         guard loaded.contains(ObjectIdentifier(sprint)) else { return }
@@ -182,7 +191,7 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loaded.insert(ObjectIdentifier(webView))
-        if webView == sprint { tellSprintIfShown() }
+        if webView == sprint { applySprintKeys(); tellSprintIfShown() }
         webView.evaluateJavaScript("window.midiDevices && window.midiDevices(\(Self.json(midi.sourceNames())));", completionHandler: nil)
         sendSession(event: nil)
         sendPractice(event: nil)
@@ -221,6 +230,11 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
             if next == .music, let route = body["route"] as? String,
                route.range(of: "^#/[A-Za-z0-9/_-]*$", options: .regularExpression) != nil {
                 music.evaluateJavaScript("location.hash = \(Self.json(route));", completionHandler: nil)
+            }
+            // Optional Chord Sprint keys from a plan block, e.g. ["G"]. Only known key names pass.
+            if next == .sprint, let keys = body["keys"] as? [String] {
+                let ok = keys.filter { Self.sprintKeys.contains($0) }
+                if !ok.isEmpty { pendingSprintKeys = ok; applySprintKeys() }
             }
             if next != screen { show(next) }
         case "session":
