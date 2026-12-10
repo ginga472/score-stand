@@ -111,6 +111,27 @@ final class SessionRecorder {
         reopenNewest(within: within, stopped: false)
     }
 
+    /// Finishes every saved session that was cut off mid-recording (the app was quit and the
+    /// session wasn't picked up again), except the one recording now. Its notes and playing are
+    /// kept as saved; an "auto_stop_cutoff" marker at its last saved moment says how it ended.
+    /// Without this a cut-off session stays incomplete forever and never uploads.
+    func finishCutOff() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: SessionRecorder.folder,
+                                                                 includingPropertiesForKeys: nil)) ?? []
+        for url in files where url.pathExtension == "json" && !(isActive && url.lastPathComponent == name) {
+            guard let data = try? Data(contentsOf: url),
+                  var obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  obj["complete"] as? Bool == false else { continue }
+            var markers = obj["markers"] as? [[String: Any]] ?? []
+            markers.append(["k": "auto_stop_cutoff", "ms": obj["durationMs"] as? Int ?? 0])
+            obj["markers"] = markers
+            obj["complete"] = true
+            guard JSONSerialization.isValidJSONObject(obj),
+                  let out = try? JSONSerialization.data(withJSONObject: obj) else { continue }
+            try? out.write(to: url, options: .atomic)
+        }
+    }
+
     /// Carries on the session that was stopped with "Stop & save" less than `within` seconds ago,
     /// so one practice day stays one session. The time between the stop and now becomes a pause.
     /// A session that ended on its own (20 minutes of silence) is left finished.

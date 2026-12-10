@@ -102,6 +102,9 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
 
         // A session the app was closed in the middle of carries on where it left off.
         if recorder.resumeIfRecent(within: Self.idleLimit) { updatePill() }
+        // Anything else left mid-recording (the app was quit and not reopened in time) is finished
+        // as it stands, so it shows as complete and uploads.
+        recorder.finishCutOff()
         planTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tickPlan() }
         }
