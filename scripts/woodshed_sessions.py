@@ -79,6 +79,15 @@ def boxes(a):
     return [[r[0]] + [round(v, 4) for v in r[1:]] for r in rows][:6]
 
 
+def tags(a):
+    """[bar, page, x, y] from scripts/score_bars.py tags; same checks as parseTags. Only for bars the block names."""
+    ok = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1
+    whole = lambda v, hi: isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= hi
+    rows = [r for r in a if isinstance(r, list) and len(r) == 4 and whole(r[0], 9999) and whole(r[1], 999)
+            and ok(r[2]) and ok(r[3])] if isinstance(a, list) else []
+    return [[r[0], r[1], round(r[2], 4), round(r[3], 4)] for r in rows][:8]
+
+
 MAX_BLOCKS = 8  # same as js/sessions.js
 
 
@@ -101,7 +110,7 @@ def plan(p):
     num = lambda x, lo, hi: round(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and lo <= x <= hi else None
     blocks = [{"label": s(b["label"], 120), "score": s(b.get("score"), 120), "page": num(b.get("page"), 1, 999),
                "bars": s(b.get("bars"), 40), "min": num(b.get("min"), 1, 30) or 10, "bpm": num(b.get("bpm"), 20, 240),
-               "goal": s(b.get("goal"), 200), "boxes": boxes(b.get("boxes")), "keys": sprint_keys(b.get("keys"))}
+               "goal": s(b.get("goal"), 200), "boxes": boxes(b.get("boxes")), "tags": tags(b.get("tags")), "keys": sprint_keys(b.get("keys"))}
               for b in p["blocks"] if isinstance(b, dict) and s(b.get("label"), 120)]
     if len(blocks) > MAX_BLOCKS:
         sys.exit(f"plan has {len(blocks)} blocks; the app shows at most {MAX_BLOCKS}. Trim it rather than lose blocks silently.")

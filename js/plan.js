@@ -97,20 +97,21 @@ async function findScore(name) {
 }
 
 // The running block's bars on this page of this score, as [{i, x, y, w, h}] page fractions, with
-// any box you moved by hand. Empty when no block is running or it's about another score or page.
+// any box you moved by hand, plus number tags for the bars its goal names (tags: [{bar, x, y}]). Empty when no block is running or it's about another score or page.
 export async function highlights(scoreId, page) {
   const running = native.practice().plan;
   const plan = running && latestPlan();
   if (!plan) return null;
   const i = plan.blocks.findIndex((_, k) => blockId(plan, k) === running.id);
   const b = plan.blocks[i];
-  if (!b?.boxes?.length) return null;
+  if (!b?.boxes?.length && !b?.tags?.length) return null;
   if ((await findScore(b.score))?.id !== scoreId) return null;
   const moved = (await db.getMeta('planBoxes')) || {};
   const rects = (moved.id === running.id && moved.boxes) || b.boxes;
   return {
     id: running.id, label: b.bars ? `Bars ${b.bars}` : b.label, goal: b.goal, all: rects,
     rects: rects.map((r, k) => ({ k, x: r[1], y: r[2], w: r[3], h: r[4], page: r[0] })).filter((r) => r.page === page),
+    tags: (b.tags || []).filter((t) => t[1] === page).map((t) => ({ bar: t[0], x: t[2], y: t[3] })),
   };
 }
 
