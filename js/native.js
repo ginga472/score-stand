@@ -8,6 +8,7 @@ function post(handler, body) {
 
 // keys (optional, e.g. ['G']): a plan block's Chord Sprint keys, applied before the screen shows.
 export const openChordSprint = (keys) => post('nav', keys?.length ? { to: 'sprint', keys } : { to: 'sprint' });
+export const openMusic = () => post('nav', { to: 'music' });
 
 // Practice-session recording runs in the app (it hears the piano over USB).
 let state = { recording: false, paused: false, activeMs: 0, at: 0, startedMs: 0, sessions: [] };
@@ -50,6 +51,8 @@ export const practice = () => practiceApi()?.state || { metronome: { on: false }
 export const onPractice = (fn) => practiceApi()?.onChange(fn) || (() => {});
 export const startPlan = (block) => practiceApi()?.startPlan(block);
 export const endPlan = (reason) => practiceApi()?.endPlan(reason);
+// Ends the running block and starts the next one (the app calls back window.planNext).
+export const nextPlan = () => practiceApi()?.nextPlan();
 
 // The bar at the top of every screen: the app's name, where you are, and the one Record button.
 // While recording, the red pill at the bottom of the screen is the stop control instead.

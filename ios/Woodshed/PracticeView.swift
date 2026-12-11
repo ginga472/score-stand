@@ -49,6 +49,8 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
         let started: Date
         var ends: Date
         var chimed = false
+        var pos = 0, of = 0                       // "Block 2 of 5"
+        var next: (label: String, meta: String)?  // what "Next block" will start
     }
     private var plan: PlanBlock?
     private var planTimer: Timer?
@@ -237,7 +239,7 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
                 let ok = keys.filter { Self.sprintKeys.contains($0) }
                 if !ok.isEmpty { pendingSprintKeys = ok; applySprintKeys() }
             }
-            show(next)
+            if next != screen { show(next) }
         case "session":
             if let body = message.body as? [String: Any] { handleSession(body) }
         case "practice":
@@ -400,39 +402,65 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
         sendPractice(event: nil)
     }
 
-    @objc private func pillTapped() {
-        if recorder.isPaused {
-            // Paused: one tap resumes; stopping is still there if you're done.
-            let alert = UIAlertController(title: "Recording is paused",
-                                          message: "Nothing you play is saved until you resume.", preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "Resume", style: .default) { [weak self] _ in self?.resumeRecording() })
-            alert.addAction(UIAlertAction(title: "Stop & save", style: .default) { [weak self] _ in
-                self?.recorder.stop()
-                self?.sendSession(event: "stopped")
-            })
-            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-            present(alert, animated: true)
-            return
+    /// Both the red recording pill and the amber plan pill open one panel, drawn by the page that's
+    /// showing (js/practice.js, so it wears the Dusk theme): next block, done, +5 min, pause, stop.
+    @objc private func pillTapped() { showPanel() }
+
+    private func showPanel() {
+        guard recorder.isActive || plan != nil else { return }
+        var info: [String: Any] = ["paused": recorder.isPaused, "activeMs": recorder.activeSeconds * 1000]
+        if let b = plan {
+            let now = recorder.isPaused ? (recorder.pausedSince ?? Date()) : Date()
+            info["plan"] = ["label": b.label, "goal": b.goal, "min": b.minutes, "pos": b.pos, "of": b.of,
+                            "leftMs": max(0, b.ends.timeIntervalSince(now) * 1000),
+                            "next": b.next.map { ["label": $0.label, "meta": $0.meta] as [String: Any] as Any } ?? NSNull()] as [String: Any]
         }
-        // During a plan block, finishing the block is the usual reason to tap: it keeps recording,
-        // so the next block lands in the same session.
-        let message = plan != nil
-            ? "Done with this block keeps recording for the next one. Pause if something comes up. Stop saves the session under Sessions."
-            : "Pause if something comes up: the session waits for you (up to an hour). Stop saves it under Sessions."
-        let alert = UIAlertController(title: plan != nil ? "Done, pause or stop?" : "Pause or stop?",
-                                      message: message, preferredStyle: .alert)
+        let web: WKWebView = screen == .music ? music : sprint
+        let js = "window.WoodshedPractice ? window.WoodshedPractice.menu(\(Self.json(info))) : false"
+        guard loaded.contains(ObjectIdentifier(web)) else { showFallbackPanel(); return }
+        web.evaluateJavaScript(js) { [weak self] result, _ in
+            MainActor.assumeIsolated { if (result as? Bool) != true { self?.showFallbackPanel() } }
+        }
+    }
+
+    /// Only if the page can't draw the panel (still loading): the plain system version, so stopping always works.
+    private func showFallbackPanel() {
+        let alert = UIAlertController(title: plan?.label ?? "Recording", message: nil, preferredStyle: .alert)
         if plan != nil {
-            alert.addAction(UIAlertAction(title: "Done with this block", style: .default) { [weak self] _ in
-                self?.endPlan(reason: "done")
-            })
+            alert.addAction(UIAlertAction(title: "Done with this block", style: .default) { [weak self] _ in self?.endPlan(reason: "done") })
         }
-        alert.addAction(UIAlertAction(title: "Pause", style: .default) { [weak self] _ in self?.pauseRecording() })
-        alert.addAction(UIAlertAction(title: "Stop & save", style: .default) { [weak self] _ in
-            self?.recorder.stop()
-            self?.sendSession(event: "stopped")
+        alert.addAction(UIAlertAction(title: recorder.isPaused ? "Resume" : "Pause", style: .default) { [weak self] _ in
+            self?.panelAction(self?.recorder.isPaused == true ? "resume" : "pause")
         })
-        alert.addAction(UIAlertAction(title: "Keep recording", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Stop & save", style: .default) { [weak self] _ in self?.panelAction("stop") })
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         present(alert, animated: true)
+    }
+
+    private func panelAction(_ action: String) {
+        switch action {
+        case "next":
+            // End this block (it counts as done), then the Music screen starts the next one in the
+            // plan: its timer, its score and page, or Chord Sprint. Recording carries straight on.
+            guard let block = plan else { break }
+            endPlan(reason: "done")
+            guard loaded.contains(ObjectIdentifier(music)) else { break }
+            music.evaluateJavaScript("window.planNext && window.planNext(\(Self.json(block.id)));", completionHandler: nil)
+        case "done":
+            endPlan(reason: "done")
+        case "extend":
+            extendPlan()
+        case "pause":
+            pauseRecording()
+        case "resume":
+            resumeRecording()
+        case "stop":
+            guard recorder.isActive else { break }
+            recorder.stop()
+            sendSession(event: "stopped")
+        default:
+            break
+        }
     }
 
     // MARK: Metronome and plan blocks
@@ -465,6 +493,8 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
             startPlan(body)
         case "plan_end":
             endPlan(reason: Self.text(body["reason"], 20) == "skipped" ? "skipped" : "done")
+        case "menu":
+            panelAction(Self.text(body["action"], 20))
         default:
             sendPractice(event: nil)
         }
@@ -508,9 +538,16 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
     private func startPlan(_ body: [String: Any]) {
         if plan != nil { endPlan(reason: "switched") }
         let minutes = min(60, max(1, Int((body["min"] as? Double ?? 10).rounded())))
-        let block = PlanBlock(id: Self.text(body["id"], 80), label: Self.text(body["label"], 120),
+        var block = PlanBlock(id: Self.text(body["id"], 80), label: Self.text(body["label"], 120),
                               goal: Self.text(body["goal"], 200), minutes: minutes,
                               started: Date(), ends: Date().addingTimeInterval(Double(minutes) * 60))
+        if let pos = body["pos"] as? Double, let of = body["of"] as? Double, pos >= 1, pos <= of, of <= 20 {
+            block.pos = Int(pos)
+            block.of = Int(of)
+        }
+        if let next = body["next"] as? [String: Any], !Self.text(next["label"], 120).isEmpty {
+            block.next = (Self.text(next["label"], 120), Self.text(next["meta"], 160))
+        }
         // A plan block is practice worth reviewing: record it if nothing is recording yet.
         // Stopped a few minutes ago (say, at the end of the last block)? Carry on that session
         // instead of starting another, so one practice day stays one session.
@@ -554,33 +591,23 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
                 recorder.addMarker(["k": "plan_time_up", "id": block.id])
                 sendPractice(event: nil)
             }
-            setTitle(planPill, "◎  Time's up · \(block.label)")
+            setTitle(planPill, block.next != nil ? "◎  Time's up · next block ›" : "◎  Time's up · \(block.label)")
         } else {
             setTitle(planPill, String(format: "◎  %@ · %d:%02d", block.label, left / 60, left % 60))
         }
         planPill.isHidden = false
     }
 
-    @objc private func planPillTapped() {
-        guard let block = plan else { return }
-        let left = block.ends.timeIntervalSinceNow
-        let status = left > 0 ? "\(Int((left / 60).rounded(.up))) min left of \(block.minutes)." : "Your \(block.minutes) minutes are up. Keep going if it's useful."
-        let alert = UIAlertController(title: block.label, message: [block.goal, status].filter { !$0.isEmpty }.joined(separator: "\n\n"),
-                                      preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "Keep going", style: .cancel))
-        alert.addAction(UIAlertAction(title: "5 more minutes", style: .default) { [weak self] _ in
-            guard let self, var b = self.plan else { return }
-            b.ends = max(b.ends, Date()).addingTimeInterval(5 * 60)
-            b.chimed = false
-            self.plan = b
-            self.recorder.addMarker(["k": "plan_extend", "id": b.id, "min": 5])
-            self.tickPlan()
-            self.sendPractice(event: nil)
-        })
-        alert.addAction(UIAlertAction(title: "Done with this", style: .default) { [weak self] _ in
-            self?.endPlan(reason: "done")
-        })
-        present(alert, animated: true)
+    @objc private func planPillTapped() { showPanel() }
+
+    private func extendPlan() {
+        guard var b = plan else { return }
+        b.ends = max(b.ends, Date()).addingTimeInterval(5 * 60)
+        b.chimed = false
+        plan = b
+        recorder.addMarker(["k": "plan_extend", "id": b.id, "min": 5])
+        tickPlan()
+        sendPractice(event: nil)
     }
 
     @objc private func metroPillTapped() {

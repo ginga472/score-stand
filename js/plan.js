@@ -26,16 +26,56 @@ async function progress(plan) {
   return p && p.session === plan.session ? p : { session: plan.session, done: [], folded: false };
 }
 
-// Ticks blocks off when you tap "Done with this" on the plan timer, from any screen.
+// Ticks blocks off when you tap "Done" on the plan timer, from any screen.
 export function trackPlan() {
   native.onPractice(async (_st, event) => {
     if (!event?.planEnded || event.reason !== 'done') return;
     const [session, i] = String(event.planEnded).split('#');
-    const p = await db.getMeta('plan');
-    const cur = p && p.session === session ? p : { session, done: [], folded: false };
-    if (!cur.done.includes(Number(i))) cur.done.push(Number(i));
-    await db.setMeta('plan', cur);
+    await markDone(session, Number(i));
   });
+  // "Next block" on the pill panel: the app ends the running block, then asks for the next one.
+  window.planNext = async (prevId) => {
+    const plan = latestPlan();
+    if (!plan) return;
+    const [session, i] = String(prevId || '').split('#');
+    const from = session === plan.session ? Number(i) : -1;
+    const prog = from >= 0 ? await markDone(plan.session, from) : await progress(plan);
+    const next = nextIndex(plan, prog.done, from);
+    if (next >= 0) await startBlock(plan, next, prog.done, (hash) => { location.hash = hash; });
+  };
+}
+
+async function markDone(session, i) {
+  const p = await db.getMeta('plan');
+  const cur = p && p.session === session ? p : { session, done: [], folded: false };
+  if (!cur.done.includes(i)) { cur.done.push(i); await db.setMeta('plan', cur); }
+  return cur;
+}
+
+// The block to do after block `from`: the first one not done after it, else the first one not
+// done before it. -1 when everything else is done.
+function nextIndex(plan, done, from) {
+  const open = (k) => k !== from && !done.includes(k);
+  for (let k = from + 1; k < plan.blocks.length; k++) if (open(k)) return k;
+  for (let k = 0; k < Math.min(from, plan.blocks.length); k++) if (open(k)) return k;
+  return -1;
+}
+
+const blockMeta = (b) => [b.score, b.page ? `p.${b.page}` : '', b.bars ? `bars ${b.bars}` : '', `${b.min} min`, b.bpm ? `♩ ${b.bpm}` : '']
+  .filter(Boolean).join(' · ');
+
+// Starts block i: the timer (and recording) in the app, then its score at its page, or Chord Sprint.
+async function startBlock(plan, i, done, go) {
+  const b = plan.blocks[i];
+  const n = nextIndex(plan, done, i);
+  const next = n >= 0 ? { label: plan.blocks[n].label, meta: blockMeta(plan.blocks[n]) } : null;
+  native.startPlan({ id: blockId(plan, i), label: b.label, goal: b.goal, min: b.min, bpm: b.bpm, bars: b.bars,
+    pos: i + 1, of: plan.blocks.length, next });
+  if (/chord sprint/i.test(b.score)) { native.openChordSprint(b.keys); return; }
+  const score = await findScore(b.score);
+  native.openMusic();  // from Chord Sprint, come back to the music
+  if (score) go(`#/score/${score.id}${b.page ? `/${b.page}` : ''}`);
+  else if (b.score) toast(`Couldn't find "${b.score}" in your library. Open it yourself; the timer is running.`);
 }
 
 // Finds the score a block names: the exact title first (reviews copy it from the session), then the
@@ -121,18 +161,14 @@ export function planCard(go) {
       const id = blockId(plan, i);
       const done = prog.done.includes(i);
       const live = running?.id === id;
-      const meta = [b.score, b.page ? `p.${b.page}` : '', b.bars ? `bars ${b.bars}` : '', `${b.min} min`, b.bpm ? `♩ ${b.bpm}` : '']
-        .filter(Boolean).join(' · ');
+      const meta = blockMeta(b);
       const clock = el('span', { class: 'plan-clock' });
-      const start = async () => {
-        native.startPlan({ id, label: b.label, goal: b.goal, min: b.min, bpm: b.bpm, bars: b.bars });
-        if (/chord sprint/i.test(b.score)) { native.openChordSprint(b.keys); return; }
-        const score = await findScore(b.score);
-        if (score) go(`#/score/${score.id}${b.page ? `/${b.page}` : ''}`);
-        else if (b.score) toast(`Couldn't find "${b.score}" in your library. Open it yourself; the timer is running.`);
-      };
+      const start = () => startBlock(plan, i, prog.done, go);
+      const hasNext = nextIndex(plan, prog.done, i) >= 0;
       const actions = live
-        ? [clock, el('button', { class: 'primary small', onclick: () => native.endPlan('done') }, 'Done')]
+        ? [clock,
+          el('button', { class: (hasNext ? 'ghost' : 'primary') + ' small', onclick: () => native.endPlan('done') }, 'Done'),
+          hasNext ? el('button', { class: 'primary small', onclick: () => native.nextPlan() }, 'Next →') : null]
         : done
           ? [el('span', { class: 'plan-done', text: '✓ Done' }), el('button', { class: 'ghost small', onclick: start }, 'Again')]
           : [el('button', { class: 'primary small', onclick: start }, 'Start')];
