@@ -209,8 +209,11 @@ export async function openReader(root, { scoreIds, startIndex = 0, startPage, ti
   let slots = [];
   async function drawHighlights(pageEl, s, pageNum) {
     const hl = await highlights(s.id, pageNum);
-    pageEl.querySelectorAll('.plan-hl').forEach((n) => n.remove());
+    pageEl.querySelectorAll('.plan-hl, .plan-tag').forEach((n) => n.remove());
     showPlanLabel();
+    for (const t of hl?.tags || []) {
+      pageEl.append(el('span', { class: 'plan-tag', text: String(t.bar), style: { left: `${t.x * 100}%`, top: `${t.y * 100}%` } }));
+    }
     if (!hl?.rects.length) return;
     hl.rects.forEach((r) => {
       const grip = el('i', { class: 'plan-hl-grip', title: 'Drag to resize' });

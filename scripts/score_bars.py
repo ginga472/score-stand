@@ -8,6 +8,7 @@ from --first (default 1; use 0 when the piece opens with a pickup bar).
 
   python3 -I score_bars.py map PDF [--first N]          every bar, page by page
   python3 -I score_bars.py box PDF 15-18 [--first N]    boxes for a plan block's "boxes" field
+  python3 -I score_bars.py tags PDF 30,49 [--first N]   number tags for bars the block names ("tags" field)
   python3 -I score_bars.py check PDF PAGE OUT.png       draws the numbered bars on a page, to eyeball
   --from-page P   start numbering on page P (a later movement); earlier pages are skipped
 
@@ -225,6 +226,17 @@ def boxes(layout, lo, hi):
     return out
 
 
+def tags(layout, wanted):
+    """[bar, page, x, y] for each wanted bar: its top-left corner, where the reader pins a small number."""
+    out = []
+    for page in layout:
+        for s in page["systems"]:
+            for b in s["bars"]:
+                if b["n"] in wanted:
+                    out.append([b["n"], page["page"], b["x0"], b["y0"]])
+    return out
+
+
 def main(argv):
     opts = {"--first": 1, "--from-page": 1}
     for flag in opts:
@@ -241,6 +253,9 @@ def main(argv):
     elif len(argv) == 3 and argv[0] == "box":
         lo, _, hi = argv[2].partition("-")
         print(json.dumps(boxes(find(argv[1], first, start), int(lo), int(hi or lo))))
+    elif len(argv) == 3 and argv[0] == "tags":
+        wanted = {int(x) for x in argv[2].split(",") if x.strip()}
+        print(json.dumps(tags(find(argv[1], first, start), wanted)))
     elif len(argv) == 4 and argv[0] == "check":
         layout, p = find(argv[1], first, start), int(argv[2])
         img = Image.fromarray((~pages(argv[1])[p - 1] * 255).astype("uint8")).convert("RGB")
