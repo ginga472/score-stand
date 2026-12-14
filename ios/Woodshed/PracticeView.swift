@@ -557,6 +557,7 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
         plan = block
         var marker: [String: Any] = ["k": "plan_start", "id": block.id, "label": block.label, "min": minutes]
         if let bars = body["bars"] as? String { marker["bars"] = String(bars.prefix(40)) }
+        // Each block sets the metronome: on at the block's tempo if the plan gives one, off if not.
         if let bpm = body["bpm"] as? Double, bpm >= 20, bpm <= 240 {
             marker["bpm"] = Int(bpm.rounded())
             var s = metronome.settings
@@ -564,7 +565,10 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
             recorder.addMarker(marker)
             setMetronome(on: true, settings: s)
         } else {
+            // No tempo in the plan for this block: the click goes off, so a tempo left over from
+            // the last block doesn't run on. It can still be turned on from the ♩ button.
             recorder.addMarker(marker)
+            if metronome.isOn { setMetronome(on: false) }
         }
         tickPlan()
         sendPractice(event: nil)

@@ -1,7 +1,7 @@
 // "Plan for today" on the Music screen (iPad app only): a few short blocks suggested in the notes of
 // your latest reviewed session. A suggestion, not a script: start any block in any order, stretch it,
 // skip it, or fold the whole card away. Starting a block opens the score at its page, sets the
-// metronome to its tempo (if it has one), and runs a soft timer that chimes when the time is up.
+// metronome to its tempo (or turns it off if the block has none), and runs a soft timer that chimes when the time is up.
 import * as db from './db.js';
 import { el, fill, toast } from './ui.js';
 import * as native from './native.js';
