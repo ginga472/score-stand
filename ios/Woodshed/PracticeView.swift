@@ -50,7 +50,8 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
         var ends: Date
         var chimed = false
         var pos = 0, of = 0                       // "Block 2 of 5"
-        var next: (label: String, meta: String)?  // what "Next block" will start
+        var bpm: Int?                             // the block's click: a tempo, or nil = off
+        var next: (label: String, meta: String, bpm: Int?)?  // what "Next block" will start
     }
     private var plan: PlanBlock?
     private var planTimer: Timer?
@@ -412,8 +413,9 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
         if let b = plan {
             let now = recorder.isPaused ? (recorder.pausedSince ?? Date()) : Date()
             info["plan"] = ["label": b.label, "goal": b.goal, "min": b.minutes, "pos": b.pos, "of": b.of,
+                            "bpm": b.bpm ?? 0,  // 0 = this block has the click off
                             "leftMs": max(0, b.ends.timeIntervalSince(now) * 1000),
-                            "next": b.next.map { ["label": $0.label, "meta": $0.meta] as [String: Any] as Any } ?? NSNull()] as [String: Any]
+                            "next": b.next.map { ["label": $0.label, "meta": $0.meta, "bpm": $0.bpm ?? 0] as [String: Any] as Any } ?? NSNull()] as [String: Any]
         }
         let web: WKWebView = screen == .music ? music : sprint
         let js = "window.WoodshedPractice ? window.WoodshedPractice.menu(\(Self.json(info))) : false"
@@ -531,6 +533,12 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
                 "downbeatMs": recorder.ms(metronome.nextDownbeatTicks()), "latencyMs": metronome.latencyMs]
     }
 
+    /// A plan block's click tempo from the page: 20-240 bpm, or nil (off).
+    private static func tempo(_ value: Any?) -> Int? {
+        guard let v = value as? Double, v >= 20, v <= 240 else { return nil }
+        return Int(v.rounded())
+    }
+
     private static func text(_ value: Any?, _ limit: Int) -> String {
         String(((value as? String) ?? "").prefix(limit))
     }
@@ -546,7 +554,7 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
             block.of = Int(of)
         }
         if let next = body["next"] as? [String: Any], !Self.text(next["label"], 120).isEmpty {
-            block.next = (Self.text(next["label"], 120), Self.text(next["meta"], 160))
+            block.next = (Self.text(next["label"], 120), Self.text(next["meta"], 160), Self.tempo(next["bpm"]))
         }
         // A plan block is practice worth reviewing: record it if nothing is recording yet.
         // Stopped a few minutes ago (say, at the end of the last block)? Carry on that session
@@ -554,14 +562,16 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
         if !recorder.isActive {
             if recorder.continueRecent(within: Self.idleLimit) { continueRecording() } else { startRecording() }
         } else if recorder.isPaused { resumeRecording() }
+        block.bpm = Self.tempo(body["bpm"])
         plan = block
-        var marker: [String: Any] = ["k": "plan_start", "id": block.id, "label": block.label, "min": minutes]
+        var marker: [String: Any] = ["k": "plan_start", "id": block.id, "label": block.label, "min": minutes,
+                                     "metronome": block.bpm != nil]
         if let bars = body["bars"] as? String { marker["bars"] = String(bars.prefix(40)) }
         // Each block sets the metronome: on at the block's tempo if the plan gives one, off if not.
-        if let bpm = body["bpm"] as? Double, bpm >= 20, bpm <= 240 {
-            marker["bpm"] = Int(bpm.rounded())
+        if let bpm = block.bpm {
+            marker["bpm"] = bpm
             var s = metronome.settings
-            s.bpm = Int(bpm.rounded())
+            s.bpm = bpm
             recorder.addMarker(marker)
             setMetronome(on: true, settings: s)
         } else {

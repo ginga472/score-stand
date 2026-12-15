@@ -50,10 +50,12 @@ function timeline(x) {
 //   {"woodshed": 1, "session": "session-….json", "by": "optional author", "headline": "…",
 //    "breakdown": [{"label": "…", "min": 6}], "findings": ["…"], "next": ["…"],
 //    "plan": {"note": "optional", "blocks": [{"label": "Bars 15–18 hands together", "score": "Sonatina Op. 55 No. 1",
-//             "page": 1, "bars": "15–18", "min": 10, "bpm": 30, "goal": "Slow enough that every note is right",
+//             "page": 1, "bars": "15–18", "min": 10, "metronome": {"on": true, "bpm": 30}, "goal": "Slow enough that every note is right",
 //             "boxes": [[1, 0.78, 0.43, 0.15, 0.10], [1, 0.07, 0.57, 0.51, 0.10]],
 //             "tags": [[16, 1, 0.07, 0.57]]}]}}
 // tags (optional) label only the bars the block's text names by number; leave it out otherwise.
+// metronome: every block says whether the click is on, {"on": true, "bpm": 45}, or off, {"on": false}.
+// Older notes with only "bpm": 45 still mean on at 45, and a block with neither means off.
 //   ```
 // plan is optional: a suggestion for the next session, shown on the Music screen (js/plan.js).
 // A Chord Sprint block ({"score": "Chord Sprint", ...}) can add "keys": ["G"]; Start then switches Chord Sprint to those keys.
@@ -105,7 +107,20 @@ function parseKeys(k) {
   const names = k.filter((x) => typeof x === 'string').map((x) => x.trim().replace(/^([A-G])b$/, '$1♭'));
   return [...new Set(names.filter((x) => SPRINT_KEYS.includes(x)))];
 }
-// Up to 8 blocks (a full ~35-min session is often 5-6). Only the label is required; minutes default to 10, bpm is optional.
+// A block's metronome: {on: true, bpm} or {on: false}. The old flat "bpm" still counts as on.
+export function parseMetronome(b) {
+  const bpm = (x) => (Number.isFinite(x) && x >= 20 && x <= 240 ? Math.round(x) : null);
+  const m = b.metronome;
+  if (m === false || m === 'off') return { on: false, bpm: null };
+  if (m && typeof m === 'object') {
+    const t = bpm(m.bpm);
+    return m.on !== false && t ? { on: true, bpm: t } : { on: false, bpm: null };
+  }
+  const t = bpm(b.bpm);
+  return t ? { on: true, bpm: t } : { on: false, bpm: null };
+}
+
+// Up to 8 blocks (a full ~35-min session is often 5-6). Only the label is required; minutes default to 10.
 function parsePlan(p) {
   if (!p || typeof p !== 'object' || !Array.isArray(p.blocks)) return null;
   const str = (x, max) => (typeof x === 'string' ? x.trim().slice(0, max) : '');
@@ -116,7 +131,7 @@ function parsePlan(p) {
     page: num(b.page, 1, 999),
     bars: str(b.bars, 40),
     min: num(b.min, 1, 30) || 10,
-    bpm: num(b.bpm, 20, 240),
+    metronome: parseMetronome(b),
     goal: str(b.goal, 200),
     boxes: parseBoxes(b.boxes),
     tags: parseTags(b.tags),

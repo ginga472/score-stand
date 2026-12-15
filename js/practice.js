@@ -105,7 +105,8 @@
   // The app opens it when you tap the red recording pill or the amber plan pill, on whichever
   // screen is showing. One place for everything you do at the end of a block: move on to the next
   // one, take a breather, stretch the time, pause or stop. The app sends what it knows:
-  // info: {paused, activeMs, plan: {label, goal, min, leftMs, pos, of, next: {label, meta}|null}|null}
+  // info: {paused, activeMs, plan: {label, goal, min, bpm, leftMs, pos, of, next: {label, meta, bpm}|null}|null}
+  // (bpm 0 or missing = the block has the click off)
   let panel = null;
   const clock = (ms) => {
     const s = Math.max(0, Math.round(ms / 1000));
@@ -113,6 +114,10 @@
       ? `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
       : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   };
+  // Whether a plan block uses the click: amber "Click ♩ 45", or a quiet "No click" (same look as the plan card).
+  const clickChip = (bpm) => (bpm
+    ? h('span', { class: 'click-chip on', title: `Metronome on at ${bpm} bpm`, text: `Click ♩ ${bpm}` })
+    : h('span', { class: 'click-chip off', title: 'Metronome off for this block', text: 'No click' }));
   function menu(info) {
     if (panel) panel.close();
     if (dlg) dlg.close();
@@ -140,7 +145,7 @@
           h('span', { class: 'bp-tag', text: p.pos && p.of ? `Block ${p.pos} of ${p.of}` : 'Plan block' }),
           h('button', { class: 'bp-close', 'aria-label': 'Close', onclick: () => panel.close() }, '✕')),
         h('h2', { class: 'bp-title', text: p.label }),
-        left,
+        h('div', { class: 'bp-meta' }, clickChip(p.bpm), left),
         p.goal ? h('p', { class: 'bp-goal', text: p.goal }) : null);
       if (paused) {
         kids.push(h('button', { class: 'bp-go', onclick: act('resume') }, h('span', { text: 'Resume' })));
@@ -149,7 +154,7 @@
           h('span', { class: 'bp-go-text' },
             h('small', { text: 'Next block' }),
             h('span', { text: p.next.label }),
-            p.next.meta ? h('em', { text: p.next.meta }) : null),
+            h('em', {}, clickChip(p.next.bpm), p.next.meta ? h('span', { text: p.next.meta }) : null)),
           h('span', { class: 'bp-go-arrow', 'aria-hidden': 'true', text: '→' })));
         kids.push(h('div', { class: 'bp-row' },
           h('button', { class: 'bp-soft', onclick: act('done') }, 'Done, take a breather'),
@@ -196,7 +201,7 @@
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     open,
     button,
-    // block: {id, label, goal, min, bpm?, bars?, pos?, of?, next?: {label, meta}}
+    // block: {id, label, goal, min, bpm (null = click off), bars?, pos?, of?, next?: {label, meta, bpm}}
     startPlan: (block) => post(Object.assign({ cmd: 'plan_start' }, block)),
     endPlan: (reason) => post({ cmd: 'plan_end', reason }),
   };

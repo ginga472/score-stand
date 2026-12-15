@@ -102,6 +102,25 @@ def sprint_keys(k):
     return list(dict.fromkeys(n for n in names if n in SPRINT_KEYS))
 
 
+def metronome(b, i):
+    """A block's click, same as parseMetronome in js/sessions.js: {"on": True, "bpm": 45} or {"on": False}.
+    Every new block must say which, so the app can show it; a block with neither is refused rather
+    than guessed. Old notes with a flat "bpm" still read as on."""
+    m = b.get("metronome")
+    ok = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and 20 <= x <= 240
+    if m is False or m == "off":
+        return {"on": False}
+    if isinstance(m, dict):
+        if m.get("on") is False:
+            return {"on": False}
+        if m.get("on") is True and ok(m.get("bpm")):
+            return {"on": True, "bpm": round(m["bpm"])}
+        sys.exit(f'plan block {i + 1} ("{b.get("label")}"): metronome must be {{"on": true, "bpm": 20-240}} or {{"on": false}}, got {json.dumps(m)}')
+    if ok(b.get("bpm")):
+        return {"on": True, "bpm": round(b["bpm"])}
+    sys.exit(f'plan block {i + 1} ("{b.get("label")}") has no metronome: add {{"on": true, "bpm": N}} or {{"on": false}}')
+
+
 def plan(p):
     """Optional next-session plan, same limits as parsePlan in js/sessions.js."""
     if not isinstance(p, dict) or not isinstance(p.get("blocks"), list):
@@ -109,9 +128,9 @@ def plan(p):
     s = lambda x, m: x.strip()[:m] if isinstance(x, str) else ""
     num = lambda x, lo, hi: round(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and lo <= x <= hi else None
     blocks = [{"label": s(b["label"], 120), "score": s(b.get("score"), 120), "page": num(b.get("page"), 1, 999),
-               "bars": s(b.get("bars"), 40), "min": num(b.get("min"), 1, 30) or 10, "bpm": num(b.get("bpm"), 20, 240),
+               "bars": s(b.get("bars"), 40), "min": num(b.get("min"), 1, 30) or 10, "metronome": metronome(b, i),
                "goal": s(b.get("goal"), 200), "boxes": boxes(b.get("boxes")), "tags": tags(b.get("tags")), "keys": sprint_keys(b.get("keys"))}
-              for b in p["blocks"] if isinstance(b, dict) and s(b.get("label"), 120)]
+              for i, b in enumerate(x for x in p["blocks"] if isinstance(x, dict) and s(x.get("label"), 120))]
     if len(blocks) > MAX_BLOCKS:
         sys.exit(f"plan has {len(blocks)} blocks; the app shows at most {MAX_BLOCKS}. Trim it rather than lose blocks silently.")
     return {"plan": {"note": s(p.get("note"), 200), "blocks": blocks}} if blocks else {}
