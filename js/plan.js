@@ -61,15 +61,25 @@ function nextIndex(plan, done, from) {
   return -1;
 }
 
-const blockMeta = (b) => [b.score, b.page ? `p.${b.page}` : '', b.bars ? `bars ${b.bars}` : '', `${b.min} min`, b.bpm ? `♩ ${b.bpm}` : '']
+const blockMeta = (b) => [b.score, b.page ? `p.${b.page}` : '', b.bars ? `bars ${b.bars}` : '', `${b.min} min`]
   .filter(Boolean).join(' · ');
+// The block's click as the app gets it: a tempo, or null for off.
+const clickBpm = (b) => (b.metronome?.on ? b.metronome.bpm : null);
+
+// A chip that says at a glance whether this block uses the metronome: amber "Click ♩ 45" when it clicks,
+// a quiet dashed "No click" when it doesn't.
+export function clickChip(bpm) {
+  return bpm
+    ? el('span', { class: 'click-chip on', title: `Metronome on at ${bpm} bpm`, text: `Click ♩ ${bpm}` })
+    : el('span', { class: 'click-chip off', title: 'Metronome off for this block', text: 'No click' });
+}
 
 // Starts block i: the timer (and recording) in the app, then its score at its page, or Chord Sprint.
 async function startBlock(plan, i, done, go) {
   const b = plan.blocks[i];
   const n = nextIndex(plan, done, i);
-  const next = n >= 0 ? { label: plan.blocks[n].label, meta: blockMeta(plan.blocks[n]) } : null;
-  native.startPlan({ id: blockId(plan, i), label: b.label, goal: b.goal, min: b.min, bpm: b.bpm, bars: b.bars,
+  const next = n >= 0 ? { label: plan.blocks[n].label, meta: blockMeta(plan.blocks[n]), bpm: clickBpm(plan.blocks[n]) } : null;
+  native.startPlan({ id: blockId(plan, i), label: b.label, goal: b.goal, min: b.min, bpm: clickBpm(b), bars: b.bars,
     pos: i + 1, of: plan.blocks.length, next });
   if (/chord sprint/i.test(b.score)) { native.openChordSprint(b.keys); return; }
   const score = await findScore(b.score);
@@ -185,7 +195,7 @@ export function planCard(go) {
         el('span', { class: 'plan-num', text: String(i + 1) }),
         el('div', { class: 'plan-text' },
           el('strong', { text: b.label }),
-          el('span', { class: 'muted', text: meta }),
+          el('span', { class: 'plan-meta' }, clickChip(clickBpm(b)), el('span', { class: 'muted', text: meta })),
           b.goal ? el('span', { class: 'plan-goal', text: b.goal }) : null),
         el('div', { class: 'plan-actions' }, actions));
     });
@@ -193,7 +203,7 @@ export function planCard(go) {
     fill(card, head,
       plan.note ? el('p', { class: 'plan-note', text: plan.note }) : null,
       el('ol', { class: 'plan-list' }, rows),
-      el('p', { class: 'muted plan-foot', text: 'Tempos are a ceiling, not a target: slower is always fine. Starting a block records it, so the next review sees what you tried.' }));
+      el('p', { class: 'muted plan-foot', text: '♩ = the block starts the click at that tempo; No click = it turns the click off. Tempos are a ceiling, not a target: slower is always fine. Starting a block records it, so the next review sees what you tried.' }));
     card.hidden = false;
   }
 

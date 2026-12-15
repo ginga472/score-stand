@@ -144,3 +144,17 @@
 .bp-chip { min-height: 38px; padding: 0 14px; border-radius: 999px; background: var(--well); color: var(--ink); font: 700 15px var(--body); }
 .bp-chip.stop { background: var(--rec-bg); color: var(--rec-ink); }
 .bp-panel :focus:not(:focus-visible), .bp-close:focus { outline: none; }
+
+/* Whether a plan block uses the metronome: amber "Click ♩ 45" when the block starts the click, a quiet
+   dashed "No click" when it turns it off. Same chip on the plan card and the block panel. */
+.click-chip {
+  display: inline-flex; align-items: center; flex: none; gap: 4px; padding: 1px 9px; border-radius: 999px;
+  font: 800 13px/1.5 var(--body); font-variant-numeric: tabular-nums; white-space: nowrap; vertical-align: 1px;
+}
+.click-chip.on { background: var(--accent); color: var(--accent-ink); }
+.click-chip.off { color: var(--muted); border: 1.5px dashed var(--muted); padding: 0 8px; }
+.bp-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bp-go .click-chip.on { background: var(--accent-ink); color: var(--accent); }
+.bp-go .click-chip.off { color: var(--accent-ink); border-color: rgba(43, 26, 5, 0.45); }
+.bp-go-text em { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.bp-go-text em .click-chip { flex: none; }
