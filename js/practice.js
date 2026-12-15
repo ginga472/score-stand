@@ -106,6 +106,7 @@
   // screen is showing. One place for everything you do at the end of a block: move on to the next
   // one, take a breather, stretch the time, pause or stop. The app sends what it knows:
   // info: {paused, activeMs, plan: {label, goal, min, bpm, leftMs, pos, of, next: {label, meta, bpm}|null}|null}
+  //       after: {label, meta, bpm}|null (no block running; the next block after the last one)
   // (bpm 0 or missing = the block has the click off)
   let panel = null;
   const clock = (ms) => {
@@ -175,6 +176,17 @@
           ? 'Nothing you play is saved until you resume.'
           : 'Pause if something comes up: the session waits for you, up to an hour. Stop saves it under Sessions.' }));
       if (paused) kids.push(h('button', { class: 'bp-go', onclick: act('resume') }, h('span', { text: 'Resume' })));
+      // Between blocks (after "Done, take a breather", or after the app reopened): the plan's next
+      // block is still one tap away, so you never have to go back to the plan card for it.
+      const a = info.after;
+      if (a && !paused) {
+        kids.push(h('button', { class: 'bp-go', onclick: act('next') },
+          h('span', { class: 'bp-go-text' },
+            h('small', { text: 'Next block' }),
+            h('span', { text: a.label }),
+            h('em', {}, clickChip(a.bpm), a.meta ? h('span', { text: a.meta }) : null)),
+          h('span', { class: 'bp-go-arrow', 'aria-hidden': 'true', text: '→' })));
+      }
     }
     // The recording itself, always at the bottom and always the same.
     kids.push(h('div', { class: 'bp-rec' + (paused ? ' paused' : '') },
