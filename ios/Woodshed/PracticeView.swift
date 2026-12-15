@@ -54,6 +54,10 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
         var next: (label: String, meta: String, bpm: Int?)?  // what "Next block" will start
     }
     private var plan: PlanBlock?
+    /// The block that ended last, while the plan still has one after it ("Done, take a breather"):
+    /// the panel keeps offering "Next block" from it, so you never have to go back to the plan card.
+    private var after: (id: String, next: (label: String, meta: String, bpm: Int?))?
+    private static let planKey = "runningPlan"
     private var planTimer: Timer?
 
     override var prefersStatusBarHidden: Bool { true }
@@ -65,8 +69,15 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
         music = makeWebView(page: "index.html", scrolls: true)
         sprint = makeWebView(page: "chord-sprint/index.html", scrolls: false,
                              extraScript: "window.__nativeStore = \(Self.json(saved));")
+        AppLog.start()
         setUpPills()
         restoreMetronome()
+        metronome.onStopped = { [weak self] in
+            guard let self else { return }
+            self.recorder.addMarker(self.metronomeMarker())
+            self.recorder.flush()
+            self.sendPractice(event: nil)
+        }
 
         midi.onMessages = { [weak self] messages in
             guard let self else { return }
@@ -82,6 +93,7 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
 
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            AppLog.note("app inactive")
             MainActor.assumeIsolated {
                 // The click can't sound in the background; stop it so the session file stays true.
                 if self?.metronome.isOn == true { self?.setMetronome(on: false) }
@@ -91,6 +103,7 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
             }
         }
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            AppLog.note("app active")
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.recorder.addMarker(["k": "app_active"])
@@ -104,7 +117,13 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
         }
 
         // A session the app was closed in the middle of carries on where it left off.
-        if recorder.resumeIfRecent(within: Self.idleLimit) { updatePill() }
+        if recorder.resumeIfRecent(within: Self.idleLimit) {
+            AppLog.note("resumed recording \(recorder.currentName)")
+            updatePill()
+        }
+        // The block that was running when the app closed comes back with its session, so its pill
+        // and "Next block" are still there.
+        restorePlan()
         // Anything else left mid-recording (the app was quit and not reopened in time) is finished
         // as it stands, so it shows as complete and uploads.
         recorder.finishCutOff()
@@ -159,7 +178,10 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
             : Date().timeIntervalSince(recorder.lastActivity) > Self.idleLimit
         guard quiet else { return }
         recorder.addMarker(["k": "auto_stop_silence"])
+        AppLog.note("recording stopped after silence")
         recorder.stop()
+        after = nil
+        savePlan()
         sendSession(event: "stopped")
     }
 
@@ -225,6 +247,14 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
     // MARK: Messages from the pages
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name != "store" {
+            let body = message.body as? [String: Any]
+            let what = (body?["cmd"] as? String) ?? (body?["to"] as? String) ?? ""
+            let detail = what == "menu" || what == "marker" ? " \(body?["action"] ?? body?["k"] ?? "")" : ""
+            if what != "list" && !(what == "marker" && body?["k"] as? String == "chord") {
+                AppLog.note("page → \(message.name) \(what)\(detail)")
+            }
+        }
         switch message.name {
         case "store":
             if let body = message.body as? String { UserDefaults.standard.set(body, forKey: Self.storeKey) }
@@ -257,6 +287,8 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
             startRecording()
         case "stop":
             recorder.stop()
+            after = nil
+            savePlan()
             sendSession(event: "stopped")
         case "pause":
             pauseRecording()
@@ -416,6 +448,9 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
                             "bpm": b.bpm ?? 0,  // 0 = this block has the click off
                             "leftMs": max(0, b.ends.timeIntervalSince(now) * 1000),
                             "next": b.next.map { ["label": $0.label, "meta": $0.meta, "bpm": $0.bpm ?? 0] as [String: Any] as Any } ?? NSNull()] as [String: Any]
+        } else if let a = after {
+            // No block running, but the plan has one after the last: offer it here too.
+            info["after"] = ["label": a.next.label, "meta": a.next.meta, "bpm": a.next.bpm ?? 0] as [String: Any]
         }
         let web: WKWebView = screen == .music ? music : sprint
         let js = "window.WoodshedPractice ? window.WoodshedPractice.menu(\(Self.json(info))) : false"
@@ -428,6 +463,9 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
     /// Only if the page can't draw the panel (still loading): the plain system version, so stopping always works.
     private func showFallbackPanel() {
         let alert = UIAlertController(title: plan?.label ?? "Recording", message: nil, preferredStyle: .alert)
+        if plan?.next != nil || (plan == nil && after != nil) {
+            alert.addAction(UIAlertAction(title: "Next block", style: .default) { [weak self] _ in self?.panelAction("next") })
+        }
         if plan != nil {
             alert.addAction(UIAlertAction(title: "Done with this block", style: .default) { [weak self] _ in self?.endPlan(reason: "done") })
         }
@@ -444,10 +482,15 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
         case "next":
             // End this block (it counts as done), then the Music screen starts the next one in the
             // plan: its timer, its score and page, or Chord Sprint. Recording carries straight on.
-            guard let block = plan else { break }
-            endPlan(reason: "done")
-            guard loaded.contains(ObjectIdentifier(music)) else { break }
-            music.evaluateJavaScript("window.planNext && window.planNext(\(Self.json(block.id)));", completionHandler: nil)
+            // With no block running, carry on after the block that ended last.
+            let from: String
+            if let block = plan { from = block.id; endPlan(reason: "done") }
+            else if let a = after { from = a.id }
+            else { break }
+            guard loaded.contains(ObjectIdentifier(music)) else { AppLog.note("next block: music page not loaded"); break }
+            music.evaluateJavaScript("(window.planNext && window.planNext(\(Self.json(from)))), true;") { _, error in
+                if let error { AppLog.note("next block: planNext failed: \(error.localizedDescription)") }
+            }
         case "done":
             endPlan(reason: "done")
         case "extend":
@@ -459,6 +502,8 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
         case "stop":
             guard recorder.isActive else { break }
             recorder.stop()
+            after = nil
+            savePlan()
             sendSession(event: "stopped")
         default:
             break
@@ -510,7 +555,11 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
         // Volume alone doesn't change the timing, so it isn't worth a marker.
         var timing = s
         timing.volume = before.volume
-        if metronome.isOn != wasOn || timing != before { recorder.addMarker(metronomeMarker()) }
+        if metronome.isOn != wasOn || timing != before {
+            AppLog.note("metronome \(metronome.isOn ? "on at \(s.bpm)" : "off")")
+            recorder.addMarker(metronomeMarker())
+            recorder.flush()
+        }
         sendPractice(event: nil)
     }
 
@@ -564,6 +613,8 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
         } else if recorder.isPaused { resumeRecording() }
         block.bpm = Self.tempo(body["bpm"])
         plan = block
+        after = nil
+        AppLog.note("block start \(block.id) \"\(block.label)\" click \(block.bpm.map(String.init) ?? "off")")
         var marker: [String: Any] = ["k": "plan_start", "id": block.id, "label": block.label, "min": minutes,
                                      "metronome": block.bpm != nil]
         if let bars = body["bars"] as? String { marker["bars"] = String(bars.prefix(40)) }
@@ -580,6 +631,8 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
             recorder.addMarker(marker)
             if metronome.isOn { setMetronome(on: false) }
         }
+        recorder.flush()
+        savePlan()
         tickPlan()
         sendPractice(event: nil)
     }
@@ -587,10 +640,70 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
     private func endPlan(reason: String) {
         guard let block = plan else { return }
         plan = nil
+        if let n = block.next { after = (id: block.id, next: n) } else { after = nil }
+        AppLog.note("block end \(block.id) \(reason)")
         recorder.addMarker(["k": "plan_end", "id": block.id, "reason": reason,
                             "playedMin": (Date().timeIntervalSince(block.started) / 6).rounded() / 10])
+        recorder.flush()
+        savePlan()
         tickPlan()
         sendPractice(event: ["planEnded": block.id, "reason": reason])
+    }
+
+    /// Keeps the running block (and the one after the last block) with the session it belongs to,
+    /// so a relaunch that carries the session on brings back the plan pill and "Next block".
+    private func savePlan() {
+        let nextDict = { (n: (label: String, meta: String, bpm: Int?)) -> [String: Any] in
+            ["label": n.label, "meta": n.meta, "bpm": n.bpm ?? 0]
+        }
+        var saved: [String: Any] = ["session": recorder.currentName]
+        if let b = plan {
+            var d: [String: Any] = ["id": b.id, "label": b.label, "goal": b.goal, "min": b.minutes,
+                                    "started": b.started.timeIntervalSince1970, "ends": b.ends.timeIntervalSince1970,
+                                    "chimed": b.chimed, "pos": b.pos, "of": b.of, "bpm": b.bpm ?? 0]
+            if let n = b.next { d["next"] = nextDict(n) }
+            saved["plan"] = d
+        }
+        if let a = after { saved["after"] = ["id": a.id, "next": nextDict(a.next)] as [String: Any] }
+        if saved["plan"] == nil && saved["after"] == nil {
+            UserDefaults.standard.removeObject(forKey: Self.planKey)
+        } else {
+            UserDefaults.standard.set(saved, forKey: Self.planKey)
+        }
+    }
+
+    private func restorePlan() {
+        guard let saved = UserDefaults.standard.dictionary(forKey: Self.planKey) else { return }
+        // Only with the same session: a new session starts without a block.
+        guard recorder.isActive, saved["session"] as? String == recorder.currentName else {
+            UserDefaults.standard.removeObject(forKey: Self.planKey)
+            return
+        }
+        let nextOf = { (value: Any?) -> (label: String, meta: String, bpm: Int?)? in
+            guard let n = value as? [String: Any], let label = n["label"] as? String, !label.isEmpty else { return nil }
+            let bpm = n["bpm"] as? Int ?? 0
+            return (label, n["meta"] as? String ?? "", bpm > 0 ? bpm : nil)
+        }
+        if let d = saved["plan"] as? [String: Any], let id = d["id"] as? String,
+           let started = d["started"] as? Double, let ends = d["ends"] as? Double {
+            var b = PlanBlock(id: id, label: d["label"] as? String ?? "", goal: d["goal"] as? String ?? "",
+                              minutes: d["min"] as? Int ?? 10, started: Date(timeIntervalSince1970: started),
+                              ends: Date(timeIntervalSince1970: ends))
+            b.chimed = d["chimed"] as? Bool ?? false
+            b.pos = d["pos"] as? Int ?? 0
+            b.of = d["of"] as? Int ?? 0
+            let bpm = d["bpm"] as? Int ?? 0
+            b.bpm = bpm > 0 ? bpm : nil
+            b.next = nextOf(d["next"])
+            plan = b
+            recorder.addMarker(["k": "plan_start", "id": b.id, "label": b.label, "min": b.minutes, "continued": true,
+                                "metronome": b.bpm != nil])
+            AppLog.note("restored block \(b.id)")
+        }
+        if let a = saved["after"] as? [String: Any], let id = a["id"] as? String, let n = nextOf(a["next"]) {
+            after = (id: id, next: n)
+        }
+        tickPlan()
     }
 
     private func tickPlan() {
@@ -603,6 +716,7 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
                 plan = block
                 metronome.chime()
                 recorder.addMarker(["k": "plan_time_up", "id": block.id])
+                savePlan()
                 sendPractice(event: nil)
             }
             setTitle(planPill, block.next != nil ? "◎  Time's up · next block ›" : "◎  Time's up · \(block.label)")
@@ -620,6 +734,7 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
         b.chimed = false
         plan = b
         recorder.addMarker(["k": "plan_extend", "id": b.id, "min": 5])
+        savePlan()
         tickPlan()
         sendPractice(event: nil)
     }

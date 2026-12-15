@@ -54,6 +54,8 @@ final class SessionRecorder {
     }
 
     var startedMs: Double { startDate.timeIntervalSince1970 * 1000 }
+    /// The file being recorded into, or "" when nothing is recording.
+    var currentName: String { isActive ? name : "" }
 
     func start(devices: [String]) {
         guard !isActive else { return }  // already recording: keep the current session
@@ -189,6 +191,14 @@ final class SessionRecorder {
         if stopped {
             addMarker(["k": "continued"])
             resume()  // adds the resume marker and saves
+        } else if !isPaused {
+            // The time the app was closed becomes a pause, so it doesn't count as practice.
+            let closedMs = obj["durationMs"] as? Int ?? 0
+            markers.append(["k": "pause", "ms": closedMs, "why": "closed"])
+            pausedSince = start.addingTimeInterval(Double(closedMs) / 1000)
+            isPaused = true
+            addMarker(["k": "resumed"])
+            resume()  // adds the resume marker and saves
         } else {
             addMarker(["k": "resumed"])
             save(final: false)
@@ -300,9 +310,15 @@ final class SessionRecorder {
         isActive = false
         isPaused = false
         pausedSince = nil
+        // Record tapped and stopped again without playing or starting a block: nothing to keep.
+        let empty = events.isEmpty && !markers.contains { ["plan_start", "round_start", "page"].contains($0["k"] as? String ?? "") }
+        if empty && Date().timeIntervalSince(startDate) < 120 {
+            try? FileManager.default.removeItem(at: SessionRecorder.folder.appendingPathComponent(name))
+        }
     }
 
-    /// Writes what has been recorded so far (e.g. when the app goes to the background).
+    /// Writes what has been recorded so far: when the app goes to the background, and after every
+    /// tap that changes the practice (block, metronome), so the file always shows the last one.
     func flush() {
         if isActive { save(final: false) }
     }

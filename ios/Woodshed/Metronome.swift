@@ -29,20 +29,48 @@ final class Metronome {
     private var next = 0            // index of the next click to schedule, counted from the anchor
     private var timer: Timer?
     private var engineReady = false
+    private var sessionReady = false
+    private var recoveries = 0
+    /// Called when the click turned itself off (the audio engine wouldn't stay running).
+    var onStopped: (@MainActor () -> Void)?
 
     init() {
         engine.attach(clicks)
         engine.attach(bell)
         engine.connect(clicks, to: engine.mainMixerNode, format: format)
         engine.connect(bell, to: engine.mainMixerNode, format: format)
-        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+        let center = NotificationCenter.default
+        center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             // A route change (headphones, a USB device) stops the engine; carry on with a fresh run.
+            // Restarted on the next turn of the main loop, not inside the notification itself.
+            AppLog.note("audio: engine configuration changed")
+            MainActor.assumeIsolated { self?.engineReady = false }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.recover() } }
+        }
+        center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            // A call, Siri or an alarm stops the engine without a configuration change.
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap { AVAudioSession.InterruptionType(rawValue: $0) }
+            AppLog.note("audio: interruption \(type == .began ? "began" : "ended")")
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.engineReady = false
-                if self.isOn { self.restart() }
+                if type == .ended { DispatchQueue.main.async { MainActor.assumeIsolated { self.recover() } } }
             }
         }
+        center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
+            AppLog.note("audio: media services were reset")
+            MainActor.assumeIsolated {
+                self?.sessionReady = false
+                self?.engineReady = false
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.recover() } }
+            }
+        }
+    }
+
+    /// After the engine stopped behind our back: start a fresh run if the click should be on.
+    private func recover() {
+        guard isOn, !(engineReady && engine.isRunning) else { return }
+        restart()
     }
 
     /// Seconds between two clicks (subdivisions included).
@@ -75,7 +103,7 @@ final class Metronome {
     }
 
     private func restart() {
-        guard startEngine() else { isOn = false; return }
+        guard startEngine() else { isOn = false; AppLog.note("metronome: could not start the audio engine"); return }
         isOn = true
         clicks.stop()           // drops clicks scheduled at the old tempo
         clicks.play()
@@ -93,6 +121,17 @@ final class Metronome {
     /// anchor, never from the previous click, so the beat can't drift.
     private func schedule() {
         guard isOn else { return }
+        // Scheduling on a stopped engine does nothing (or worse): start a fresh run instead.
+        guard engine.isRunning else {
+            // Tried a few times already: give up rather than spin. The ♩ pill disappears with it.
+            engineReady = false
+            recoveries += 1
+            if recoveries > 3 { AppLog.note("metronome: engine keeps stopping; click off"); stop(); MainActor.assumeIsolated { onStopped?() }; return }
+            AppLog.note("metronome: engine found stopped while on; restarting")
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.recover() } }
+            return
+        }
+        recoveries = 0
         let horizon = Metronome.now() + Metronome.ticks(seconds: 0.35)
         while true {
             let at = clickTicks(next)
@@ -121,7 +160,7 @@ final class Metronome {
     }
 
     func chime() {
-        guard startEngine() else { return }
+        guard startEngine(), engine.isRunning else { return }
         if !bell.isPlaying { bell.play() }
         bell.scheduleBuffer(chimeSound, at: nil, options: [], completionHandler: nil)
     }
@@ -131,15 +170,21 @@ final class Metronome {
         do {
             let session = AVAudioSession.sharedInstance()
             // Plays through the speaker or headphones, alongside anything else that's playing.
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try session.setPreferredIOBufferDuration(0.005)
+            // Set up once: changing the category of an active session can stall the main thread.
+            if !sessionReady {
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                try session.setPreferredIOBufferDuration(0.005)
+                sessionReady = true
+            }
             try session.setActive(true)
             engine.prepare()
             try engine.start()
             engineReady = true
+            AppLog.note("audio: engine started")
             return true
         } catch {
             engineReady = false
+            AppLog.note("audio: engine failed to start: \(error.localizedDescription)")
             return false
         }
     }
