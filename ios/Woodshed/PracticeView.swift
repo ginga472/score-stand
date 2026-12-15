@@ -413,10 +413,9 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
         if let b = plan {
             let now = recorder.isPaused ? (recorder.pausedSince ?? Date()) : Date()
             info["plan"] = ["label": b.label, "goal": b.goal, "min": b.minutes, "pos": b.pos, "of": b.of,
-                            "bpm": b.bpm.map { $0 as Any } ?? NSNull(),
+                            "bpm": b.bpm ?? 0,  // 0 = this block has the click off
                             "leftMs": max(0, b.ends.timeIntervalSince(now) * 1000),
-                            "next": b.next.map { ["label": $0.label, "meta": $0.meta,
-                                                  "bpm": $0.bpm.map { $0 as Any } ?? NSNull()] as [String: Any] as Any } ?? NSNull()] as [String: Any]
+                            "next": b.next.map { ["label": $0.label, "meta": $0.meta, "bpm": $0.bpm ?? 0] as [String: Any] as Any } ?? NSNull()] as [String: Any]
         }
         let web: WKWebView = screen == .music ? music : sprint
         let js = "window.WoodshedPractice ? window.WoodshedPractice.menu(\(Self.json(info))) : false"

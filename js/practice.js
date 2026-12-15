@@ -105,8 +105,8 @@
   // The app opens it when you tap the red recording pill or the amber plan pill, on whichever
   // screen is showing. One place for everything you do at the end of a block: move on to the next
   // one, take a breather, stretch the time, pause or stop. The app sends what it knows:
-  // info: {paused, activeMs, plan: {label, goal, min, bpm|null, leftMs, pos, of, next: {label, meta, bpm|null}|null}|null}
-  // (bpm null = the block has the click off)
+  // info: {paused, activeMs, plan: {label, goal, min, bpm, leftMs, pos, of, next: {label, meta, bpm}|null}|null}
+  // (bpm 0 or missing = the block has the click off)
   let panel = null;
   const clock = (ms) => {
     const s = Math.max(0, Math.round(ms / 1000));
