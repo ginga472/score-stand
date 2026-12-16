@@ -275,10 +275,28 @@ async function syncSessions(uid) {
   let since = (await db.getMeta('reviewCursor')) || '1970-01-01T00:00:00Z';
   const rows = await api(`/rest/v1/practice_sessions?select=name,review,review_at&review_at=gt.${encodeURIComponent(since)}&order=review_at.asc`);
   for (const r of rows) {
-    if (r.review && list.some((x) => x.name === r.name)) native.saveNotes(r.name, JSON.stringify(r.review));
+    // Notes written on a recording that has since been merged go to the one it was merged into.
+    const target = r.review && native.sessionFor(r.name);
+    if (target) native.saveNotes(target, JSON.stringify({ ...r.review, session: target }));
     since = r.review_at;
   }
   await db.setMeta('reviewCursor', since);
+  await catchUpMerged(list);
+}
+
+// Once per merged recording: its newest notes from the cloud (on it or on any part merged into it).
+// This picks up notes that arrived before this build knew about merges and were skipped.
+async function catchUpMerged(list) {
+  const done = new Set((await db.getMeta('mergedNotesChecked')) || []);
+  const todo = list.filter((x) => x.mergedFrom?.length && !done.has(x.name));
+  for (const x of todo) {
+    const names = [x.name, ...x.mergedFrom].filter((n) => SESSION_NAME.test(n));
+    const inList = encodeURIComponent(names.map((n) => `"${n}"`).join(','));
+    const rows = await api(`/rest/v1/practice_sessions?select=name,review,review_at&name=in.(${inList})&review_at=not.is.null&order=review_at.desc&limit=1`);
+    if (rows[0]?.review && rows[0].name !== x.name) native.saveNotes(x.name, JSON.stringify({ ...rows[0].review, session: x.name }));
+    done.add(x.name);
+    await db.setMeta('mergedNotesChecked', [...done]);
+  }
 }
 
 // ---------- scheduling ----------

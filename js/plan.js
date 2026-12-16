@@ -14,7 +14,7 @@ function latestPlan() {
   for (const x of native.recording().sessions) {
     if (Date.now() - x.started > MAX_AGE) return null;
     const n = x.review ? parseNotes(x.review) : null;
-    if (n?.plan) return { session: x.name, started: x.started, by: n.by, ...n.plan };
+    if (n?.plan) return { session: x.name, mergedFrom: x.mergedFrom || [], started: x.started, by: n.by, ...n.plan };
   }
   return null;
 }
@@ -23,7 +23,14 @@ const blockId = (plan, i) => `${plan.session}#${i}`;
 
 async function progress(plan) {
   const p = await db.getMeta('plan');
-  return p && p.session === plan.session ? p : { session: plan.session, done: [], folded: false };
+  if (p && p.session === plan.session) return p;
+  // Blocks already ticked off stay ticked when the plan's recording is merged into an earlier one.
+  if (p && plan.mergedFrom.includes(p.session)) {
+    const moved = { ...p, session: plan.session };
+    await db.setMeta('plan', moved);
+    return moved;
+  }
+  return { session: plan.session, done: [], folded: false };
 }
 
 // Ticks blocks off when you tap "Done" on the plan timer, from any screen.
