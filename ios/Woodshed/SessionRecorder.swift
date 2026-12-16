@@ -19,6 +19,8 @@ final class SessionRecorder {
         let pausedMs: Int
         let review: String?      // Notes on the session (JSON text), pasted in or synced
         let complete: Bool       // false while it's still recording (or was cut off)
+        let mergedFrom: [String] // recordings merged into this one (their files are gone), so notes
+                                 // saved on those names later still find their way here
     }
 
     private(set) var isActive = false
@@ -204,6 +206,16 @@ final class SessionRecorder {
             save(final: false)
         }
         return true
+    }
+
+    /// The recordings merged into a session, oldest first, from its "merged" markers. A session that
+    /// was itself merged into another passes its own list along (its markers come with it).
+    static func mergedFrom(_ markers: [[String: Any]]) -> [String] {
+        var out: [String] = []
+        for m in markers where m["k"] as? String == "merged" {
+            if let from = m["from"] as? String, !out.contains(from) { out.append(from) }
+        }
+        return out
     }
 
     /// Turns a session's closing "stop" marker into the start of a pause, so it can carry on:
@@ -456,7 +468,8 @@ final class SessionRecorder {
                            paused: paused,
                            pausedMs: pausedMs,
                            review: try? String(contentsOf: SessionRecorder.notesURL(for: url), encoding: .utf8),
-                           complete: obj["complete"] as? Bool ?? false)
+                           complete: obj["complete"] as? Bool ?? false,
+                           mergedFrom: SessionRecorder.mergedFrom(markers))
         }.sorted { $0.started > $1.started }
     }
 }

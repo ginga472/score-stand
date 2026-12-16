@@ -336,7 +336,7 @@ final class PracticeViewController: UIViewController, WKScriptMessageHandler, WK
              "pieces": $0.pieces, "sprintRounds": $0.sprintRounds,
              "playing": $0.playing, "sprint": $0.sprint, "paused": $0.paused, "pausedMs": $0.pausedMs,
              "review": $0.review.map { $0 as Any } ?? NSNull(),
-             "complete": $0.complete] as [String: Any]
+             "complete": $0.complete, "mergedFrom": $0.mergedFrom] as [String: Any]
         }
         var state: [String: Any] = ["recording": recorder.isActive, "paused": recorder.isPaused,
                                     "activeMs": recorder.activeSeconds * 1000, "startedMs": recorder.startedMs, "sessions": sessions]

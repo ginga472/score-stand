@@ -179,9 +179,11 @@ export function renderSessions(root, go) {
   window.pastedText = (text) => {
     const n = parseNotes(text || '');
     if (!n) { toast("The clipboard doesn't have session notes. Copy the whole message, or the woodshed block in it."); return; }
-    if (!native.recording().sessions.some((x) => x.name === n.session)) { toast(`No session called ${n.session} on this iPad.`); return; }
-    opened.add(n.session);
-    native.saveNotes(n.session, JSON.stringify(n));
+    // Notes for a recording that has been merged go on the recording it was merged into.
+    const target = native.sessionFor(n.session);
+    if (!target) { toast(`No session called ${n.session} on this iPad.`); return; }
+    opened.add(target);
+    native.saveNotes(target, JSON.stringify({ ...n, session: target }));
   };
   window.sessionsMerged = (name) => toast(name ? "Merged into one session. The day's notes came along." : "Couldn't merge those sessions.");
   window.notesSaved = (ok) => toast(ok ? 'Notes added to the session.' : "Couldn't save those notes.");

@@ -19,6 +19,13 @@ window.sessionState = (st) => {
   listeners.forEach((fn) => fn(state));
 };
 export const recording = () => state;
+// The recording on this iPad that holds `name`: itself, or the one it was merged into (merging keeps
+// the day's first recording and removes the rest). Null if neither is here.
+export function sessionFor(name) {
+  const list = state.sessions;
+  if (list.some((x) => x.name === name)) return name;
+  return list.find((x) => (x.mergedFrom || []).includes(name))?.name || null;
+}
 // Recorded time so far, not counting pauses (frozen while paused).
 export const activeMs = () => state.activeMs + (state.recording && !state.paused ? Date.now() - state.at : 0);
 export function onRecording(fn) { listeners.add(fn); return () => listeners.delete(fn); }

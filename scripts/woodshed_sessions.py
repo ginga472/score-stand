@@ -5,8 +5,10 @@ Signs in to Supabase as the reviewer account, which the database only lets read 
 practice sessions and save notes on them (see supabase/sessions.sql). No admin key.
 Needs WOODSHED_REVIEWER_EMAIL and WOODSHED_REVIEWER_PASSWORD in the environment.
   python3 -I woodshed_sessions.py list [N]               recent sessions, newest first
-  python3 -I woodshed_sessions.py get NAME [OUT.json]     download one session file
+  python3 -I woodshed_sessions.py get NAME [OUT.json]     download one session file (--exact: don't follow a merge)
   python3 -I woodshed_sessions.py notes NAME NOTES.json   save notes (the woodshed block's JSON)
+A recording merged into another on the iPad (Sessions > Merge) resolves to the merged one for
+get and notes, and list marks it; the merged one only shows up as such after it has re-uploaded.
   python3 -I woodshed_sessions.py clicks FILE.json        metronome and plan-block summary of a downloaded session
 Library (needs supabase/score-inbox.sql; pypdf for page counts):
   python3 -I woodshed_sessions.py scores                  list the score library
@@ -50,13 +52,39 @@ def token():
     return _token
 
 
-def row(name):
+def merged_into(name, rows):
+    """The recording `name` was merged into, or None. Merging (Sessions screen) joins a day's
+    recordings into its first one and deletes the rest on the iPad; their old rows stay here. Once the
+    merged one has uploaded again, it starts earlier and runs past the later ones' start."""
+    me = next((r for r in rows if r["name"] == name), None)
+    if not me:
+        return None
+    t = lambda r: __import__("datetime").datetime.fromisoformat(r["started_at"].replace("Z", "+00:00")).timestamp() * 1000
+    for r in sorted(rows, key=t):
+        if r["name"] != name and r["name"][8:18] == name[8:18] and t(r) < t(me) < t(r) + r["duration_ms"]:
+            return r["name"]
+    return None
+
+
+def day_rows(name):
+    day = name[8:18]  # session-YYYY-MM-DD-...
+    return http("GET", "/rest/v1/practice_sessions?select=owner,name,started_at,duration_ms"
+                       f"&name=like.{urllib.parse.quote('session-' + day + '-*')}")
+
+
+def row(name, follow=True):
+    """A session's row. A recording that was merged into another resolves to the merged one, since
+    that's the one still on the iPad (notes saved on the old name used to be lost)."""
     if not NAME.match(name):
         sys.exit(f"not a session file name: {name}")
-    rows = http("GET", f"/rest/v1/practice_sessions?select=owner,name&name=eq.{urllib.parse.quote(name)}")
-    if not rows:
+    rows = day_rows(name)
+    if not any(r["name"] == name for r in rows):
         sys.exit(f"no session called {name}")
-    return rows[0]
+    target = merged_into(name, rows) if follow else None
+    if target:
+        print(f"{name} was merged into {target}; using {target}", file=sys.stderr)
+        name = target
+    return next(r for r in rows if r["name"] == name)
 
 
 def clean(n, name):
@@ -271,12 +299,16 @@ def main(argv):
                            f"sprint_rounds,review_at&order=started_at.desc&limit={limit}")
         mins = lambda ms: f"{round(ms / 60000)} min"
         for s in rows:
+            into = merged_into(s["name"], rows)
             print(f"{s['name']}  {s['started_at'][:16]}  {mins(s['duration_ms'])} long, {mins(s['playing_ms'])} playing"
-                  f"  {', '.join(s['pieces']) or '-'}  sprint×{s['sprint_rounds']}  {'has notes' if s['review_at'] else 'no notes'}")
+                  f"  {', '.join(s['pieces']) or '-'}  sprint×{s['sprint_rounds']}  {'has notes' if s['review_at'] else 'no notes'}"
+                  + (f"  [merged into {into}: review that one]" if into else ""))
     elif cmd == "get" and len(argv) >= 2:
-        r = row(argv[1])
+        exact = "--exact" in argv
+        argv = [a for a in argv if a != "--exact"]
+        r = row(argv[1], follow=not exact)
         text = http("GET", f"/storage/v1/object/authenticated/sessions/{r['owner']}/{r['name']}", raw=True)
-        out = argv[2] if len(argv) > 2 else argv[1]
+        out = argv[2] if len(argv) > 2 else r["name"]
         with open(out, "w") as f:
             f.write(text)
         print(f"saved {out}")
